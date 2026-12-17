@@ -4,38 +4,45 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="strict-origin-when-cross-origin">
-  <meta name="theme-color" content="#f8f8f2">
+  <meta name="theme-color" content="#f7f6ef">
   <meta name="description" content="Reportá un problema en Apóstoles, seguí su estado o compartí una propuesta privada con Gestión.">
   <title>Participá en Apóstoles | apostoles.ar</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
   <link rel="preload" href="https://fonts.gstatic.com/s/instrumentsans/v4/pxiTypc9vsFDm051Uf6KVwgkfoSxQ0GsQv8ToedPibnr0SZe1Q.woff2" as="font" type="font/woff2" crossorigin referrerpolicy="no-referrer">
   <link rel="preload" href="https://fonts.gstatic.com/s/newsreader/v26/cY9VfjOCX1hbuyalUrK49dLafXjalZCsZBsgBgbNJYQ.woff2" as="font" type="font/woff2" crossorigin referrerpolicy="no-referrer">
-  <link rel="stylesheet" href="participa.css?v=8">
+  <link rel="stylesheet" href="participa.css?v=9">
   <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-  <script defer src="participa.js?v=8"></script>
+  <script defer src="participa.js?v=9"></script>
 </head>
 <body>
   <a class="skip-link" href="#contenido">Ir al contenido</a>
   <header class="masthead">
     <div class="frame topbar">
       <a class="wordmark" href="./"><span class="brand-mark" aria-hidden="true">✳</span> Participá Apóstoles</a>
-      <button type="button" class="account-link" data-mode="private" aria-pressed="false" aria-controls="private">Mis pedidos <span aria-hidden="true">→</span></button>
+      <button id="open-private" type="button" class="account-link" data-mode="private" aria-pressed="false" aria-controls="private">Mis pedidos <span aria-hidden="true">↗</span></button>
+      <nav id="private-nav" class="header-nav" aria-label="Navegación de Mis pedidos" hidden>
+        <a href="./" data-home>Inicio</a>
+        <a href="#reclamo" class="account-link" data-mode="problem">Hacer un reclamo <span aria-hidden="true">↗</span></a>
+      </nav>
     </div>
   </header>
   <main class="frame" id="contenido" tabindex="-1">
     <noscript><p>Activá JavaScript para enviar o consultar un pedido.</p></noscript>
     <div id="reception" hidden>
-      <div class="intro">
-        <h1>Participá en Apóstoles</h1>
-        <p>Contanos qué necesita tu barrio o compartí una idea para la ciudad.</p>
+      <div class="intro" id="public-intro">
+        <h1>Reclamos de Apóstoles</h1>
+        <p>Ubicá un problema, contanos qué pasó y seguí su estado.</p>
       </div>
-      <nav class="portal-nav" aria-label="Participación ciudadana">
+      <div class="intro" id="private-intro" hidden>
+        <h1>Mis pedidos</h1>
+        <p>Seguí tus reclamos e ideas vinculados a tu celular y conversá en privado con Gestión.</p>
+      </div>
+      <nav id="portal-nav" class="portal-nav" aria-label="Participación ciudadana">
         <div class="submission-nav">
           <button type="button" data-mode="problem" aria-pressed="true" aria-controls="send">Hacer un reclamo</button>
           <button type="button" data-mode="idea" aria-pressed="false" aria-controls="idea-send">Proponer una idea</button>
         </div>
         <div class="utility-nav">
-          <button type="button" data-mode="published" aria-pressed="false" aria-controls="published">Mapa de reclamos</button>
           <button type="button" data-mode="lookup" aria-pressed="false" aria-controls="lookup">Consultar envío <span aria-hidden="true">→</span></button>
         </div>
       </nav>
@@ -43,7 +50,7 @@
         <section id="published" class="surface map-panel" aria-labelledby="published-title" hidden>
           <div class="map-heading">
             <h2 id="published-title">Mapa de reclamos</h2>
-            <p class="hint">El mapa muestra las zonas aproximadas de los reclamos aprobados para publicación.</p>
+            <p class="hint">Tocá una zona para ver los reclamos publicados y su estado.</p>
             <div class="map-filters" aria-label="Filtrar el mapa por estado">
               <button type="button" data-map-status="" aria-pressed="true">Todos</button>
               <button type="button" data-map-status="received" aria-pressed="false">Recibidos</button>
@@ -52,7 +59,8 @@
             </div>
           </div>
           <div class="map" id="public-map" role="region" aria-label="Mapa por zonas de reclamos aprobados" hidden></div>
-          <div class="map-legend" id="map-legend" hidden>
+          <p id="map-unavailable" class="hint" hidden>El mapa no pudo cargar. Podés ver los reclamos en la lista.</p>
+          <div class="map-legend" aria-label="Estados del mapa">
             <span class="status-line received">Recibido</span><span class="status-line reviewing">En revisión</span><span class="status-line resolved">Resuelto</span>
             <span class="hint">Ubicaciones aproximadas</span>
           </div>
@@ -65,7 +73,10 @@
         </section>
         <div id="task-panel" class="task-panel">
       <form id="send" method="post">
-        <h2>Hacé un reclamo</h2>
+        <div class="form-heading">
+          <h2>Hacé un reclamo</h2>
+          <p class="hint">Describí el problema y marcá dónde sucede.</p>
+        </div>
         <input name="type" type="hidden" value="problem">
         <div class="field">
           <label for="category">Categoría</label>
@@ -79,17 +90,14 @@
           </select>
         </div>
         <div class="field">
-          <label for="description">¿Qué pasó?</label>
-          <textarea id="description" name="description" required maxlength="4000" rows="3" placeholder="Ejemplo: Hay un bache frente a la plaza…"></textarea>
+          <label for="description">Descripción</label>
+          <textarea id="description" name="description" required maxlength="4000" rows="2" placeholder="Ejemplo: Hay un bache frente a la plaza…"></textarea>
         </div>
         <fieldset>
-          <legend>¿Dónde pasa?</legend>
-          <label for="reference">Calle, esquina o referencia</label>
-          <input id="reference" name="reference" maxlength="500" required aria-describedby="location-help">
-          <p class="hint" id="location-help">Escribí una referencia o marcá un punto.</p>
+          <legend>Ubicación del problema</legend>
           <div class="location-actions">
-            <button type="button" id="gps">Usar mi ubicación</button>
-            <button type="button" id="open-pin" aria-expanded="false" aria-controls="pin-picker">Elegir en el mapa</button>
+            <button type="button" id="gps"><span aria-hidden="true">◎</span> Usar mi ubicación</button>
+            <button type="button" id="open-pin" aria-expanded="false" aria-controls="pin-picker">Marcar en el mapa</button>
             <button type="button" id="remove-pin" hidden>Quitar punto</button>
           </div>
           <p id="gps-status" class="hint" role="status"></p>
@@ -98,6 +106,8 @@
             <p class="hint">Tocá el mapa, arrastrá el pin o mové el mapa y usá su centro.</p>
             <button type="button" id="map-center">Usar el centro del mapa</button>
           </div>
+          <label for="reference" class="reference-label">Calle, esquina o referencia si no marcás un punto</label>
+          <input id="reference" name="reference" maxlength="500" required>
           <input name="latitude" id="latitude" type="hidden">
           <input name="longitude" id="longitude" type="hidden">
         </fieldset>
@@ -105,7 +115,7 @@
           <legend>Adjuntos <span>(opcionales)</span></legend>
           <div class="attachment">
             <input class="file-input" type="file" id="photo" name="photo" accept="image/jpeg,image/png,image/webp">
-            <label for="photo" class="upload"><span class="upload-mark" aria-hidden="true">↑</span><span>Agregar una foto<small>JPG, PNG o WebP · hasta 4&nbsp;MB reducida</small></span></label>
+            <label for="photo" class="upload"><span class="upload-mark" aria-hidden="true">↑</span><span>Agregar foto<small>JPG, PNG o WebP · hasta 4&nbsp;MB</small></span></label>
             <div id="photo-preview" class="attachment-preview" hidden>
               <img id="photo-image" width="72" height="72" alt="Vista previa de tu foto">
               <div><p id="photo-name"></p><button id="remove-photo" type="button">Quitar foto</button></div>
@@ -113,7 +123,7 @@
           </div>
           <div class="attachment">
             <input class="file-input" type="file" id="pdf" name="pdf" accept="application/pdf,.pdf">
-            <label for="pdf" class="upload"><span class="upload-mark" aria-hidden="true">↑</span><span>Agregar un PDF<small>Hasta 5&nbsp;MB</small></span></label>
+            <label for="pdf" class="upload"><span class="upload-mark" aria-hidden="true">↑</span><span>Agregar PDF<small>Hasta 5&nbsp;MB</small></span></label>
             <div id="pdf-preview" class="attachment-preview" hidden>
               <div class="file-row">
                 <p id="pdf-name"></p>
@@ -127,16 +137,17 @@
             </div>
           </div>
         </fieldset>
-        <details class="optional-details">
-          <summary>Dejar un contacto <span>(opcional)</span></summary>
+        <fieldset>
+          <legend>Contacto privado <span>· Opcional</span></legend>
           <div class="contact-fields">
-            <div><label for="contact-phone">Teléfono</label><input id="contact-phone" name="contact_phone" type="tel" maxlength="34" autocomplete="tel"></div>
-            <div><label for="contact-email">Correo electrónico</label><input id="contact-email" name="contact_email" type="email" maxlength="150" autocomplete="email"></div>
+            <div><label class="sr-only" for="contact-phone">Teléfono</label><input id="contact-phone" name="contact_phone" type="tel" maxlength="34" autocomplete="tel" placeholder="Teléfono"></div>
+            <div><label class="sr-only" for="contact-email">Correo electrónico</label><input id="contact-email" name="contact_email" type="email" maxlength="150" autocomplete="email" placeholder="Correo electrónico"></div>
           </div>
-        </details>
+        </fieldset>
         <div hidden aria-hidden="true"><label>Dejá este campo vacío <input name="website" tabindex="-1" autocomplete="off"></label></div>
         <p class="hint">La ubicación exacta, tus datos de contacto y tus archivos no se publican.</p>
         <button class="primary submit-arrow" type="submit">Enviar reclamo <span aria-hidden="true">→</span></button>
+        <p class="form-footer"><a href="#idea" data-mode="idea">¿Tenés una idea para la ciudad? Proponela sin cuenta<span aria-hidden="true">&nbsp;↗</span></a></p>
       </form>
 
       <form id="lookup" method="post" hidden>
@@ -178,7 +189,7 @@
 
       <section id="private" class="surface" hidden aria-labelledby="private-title">
         <div class="thread-heading">
-          <h2 id="private-title">Mis pedidos</h2>
+          <h2 id="private-title">Acceso a Mis pedidos</h2>
           <button id="logout" type="button" hidden>Cerrar sesión</button>
         </div>
         <div id="access-unavailable" hidden>
@@ -277,15 +288,9 @@
       </section>
       <p id="error" class="error" role="alert" tabindex="-1" hidden></p>
         </div>
-        <aside id="submission-guide" class="submission-guide" aria-labelledby="guide-title">
-          <h2 id="guide-title">Después de enviar</h2>
-          <ol>
-            <li><strong>Guardá tu código</strong><p>Te va a aparecer en pantalla cuando se confirme el envío.</p></li>
-            <li><strong>Revisá el estado</strong><p>Ingresalo en «Consultar envío» para ver si hay novedades.</p></li>
-          </ol>
-        </aside>
       </div>
     </div>
   </main>
+  <footer class="frame site-footer">Participá Apóstoles · <a href="/">apostoles.ar</a></footer>
 </body>
 </html>

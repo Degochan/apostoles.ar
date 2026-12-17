@@ -65,6 +65,10 @@ function modeFromHash() {
   return Object.keys(hashes).find((mode) => hashes[mode] === location.hash) ?? 'problem';
 }
 
+function taskMode(mode) {
+  return mode === 'published' ? 'problem' : mode;
+}
+
 function chooseMode(mode, jumpToPanel = false, fromLocation = false) {
   if (!fromLocation && location.hash !== hashes[mode]) {
     history.pushState(null, '', hashes[mode]);
@@ -77,17 +81,23 @@ function chooseMode(mode, jumpToPanel = false, fromLocation = false) {
   activeMode = mode;
   clearFeedback();
   clearPrivateThread();
-  const isSubmission = mode === 'problem' || mode === 'idea';
+  const privateView = mode === 'private';
+  const panelMode = taskMode(mode);
   for (const [key, id] of Object.entries(modes)) {
-    byId(id).hidden = key !== mode;
+    byId(id).hidden = key === 'published' ? privateView : key !== panelMode;
   }
-  byId('submission-guide').hidden = !isSubmission;
-  byId('portal-grid').classList.toggle('single', !isSubmission && mode !== 'published');
-  byId('portal-grid').classList.toggle('map-only', mode === 'published');
-  modeButtons.forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.mode === mode)));
-  if (mode === 'published') {
+  byId('public-intro').hidden = privateView;
+  byId('private-intro').hidden = !privateView;
+  byId('portal-nav').hidden = privateView;
+  byId('open-private').hidden = privateView;
+  byId('private-nav').hidden = !privateView;
+  byId('portal-grid').classList.toggle('single', privateView);
+  modeButtons.forEach((button) => {
+    if (button.tagName === 'BUTTON') button.setAttribute('aria-pressed', String(button.dataset.mode === panelMode));
+  });
+  if (!privateView) {
+    showPublicMap();
     if (pageNumber === 0) loadPublished();
-    requestAnimationFrame(() => publicMap?.invalidateSize());
   }
   if (mode === 'idea') {
     byId('idea-follow-up').textContent = privateToken
@@ -98,21 +108,32 @@ function chooseMode(mode, jumpToPanel = false, fromLocation = false) {
     if (privateToken) showDashboard();
     else openPrivateAccess();
   }
-  if (mode === 'problem' && pinMap) requestAnimationFrame(() => pinMap.invalidateSize());
+  if (panelMode === 'problem' && pinMap) requestAnimationFrame(() => pinMap.invalidateSize());
   if (jumpToPanel || focusedPanel) {
     const heading = byId(modes[mode]).querySelector('h2');
     heading.tabIndex = -1;
     heading.focus({ preventScroll: true });
-    if (jumpToPanel) heading.scrollIntoView({ block: 'nearest' });
+    if (jumpToPanel) heading.scrollIntoView({
+      block: matchMedia('(max-width: 47.5rem)').matches ? 'start' : 'nearest',
+    });
   }
 }
 
-modeButtons.forEach((button) => button.addEventListener('click', () => chooseMode(button.dataset.mode, true)));
-document.querySelector('.wordmark').addEventListener('click', (event) => {
-  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-  event.preventDefault();
-  chooseMode('problem', true);
-});
+modeButtons.forEach((control) => control.addEventListener('click', (event) => {
+  if (control.tagName === 'A') {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+  }
+  chooseMode(control.dataset.mode, true);
+}));
+for (const link of document.querySelectorAll('.wordmark, [data-home]')) {
+  link.addEventListener('click', (event) => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    chooseMode('problem');
+    byId('contenido').focus();
+  });
+}
 document.querySelector('.skip-link').addEventListener('click', (event) => {
   event.preventDefault();
   byId('contenido').focus();
@@ -126,7 +147,7 @@ window.addEventListener('hashchange', () => {
 function createMap(id, zoom) {
   if (!window.L) return null;
   const map = L.map(id, {
-    scrollWheelZoom: false, maxZoom: 18,
+    scrollWheelZoom: false, fadeAnimation: false, maxZoom: 18,
     ...(id === 'public-map' ? { maxBounds: mapBounds, maxBoundsViscosity: 1, minZoom: 12 } : { minZoom: 6 }),
   }).setView(center, zoom);
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
@@ -363,7 +384,7 @@ function formSubmit(id, label, handler) {
     const button = form.querySelector('[type="submit"]');
     if (button.disabled) return;
     const original = [...button.childNodes];
-    const controls = [...modeButtons, button, byId('close-private'), byId('logout')];
+    const controls = [...modeButtons.filter((control) => control.tagName === 'BUTTON'), button, byId('close-private'), byId('logout')];
     controls.forEach((control) => { control.disabled = true; });
     button.textContent = label;
     if (id === 'idea-message') {
@@ -392,13 +413,13 @@ function focusResult() {
 function saveReceipt(text, code, mode) {
   lastReceipt = { text, code, mode };
   lastReceiptButton.hidden = false;
-  if (activeMode === mode) showReceipt();
+  if (taskMode(activeMode) === mode) showReceipt();
 }
 
 function showReceipt() {
   clearFeedback();
   const { text, code, mode } = lastReceipt;
-  if (activeMode === mode) byId(modes[mode]).hidden = true;
+  if (taskMode(activeMode) === mode) byId(modes[mode]).hidden = true;
   newReceipt.textContent = mode === 'problem' ? 'Hacer otro reclamo' : 'Proponer otra idea';
   newReceipt.hidden = false;
   byId('message').textContent = text;
@@ -748,10 +769,6 @@ newReceipt.addEventListener('click', () => {
   chooseMode(lastReceipt.mode, true);
 });
 
-byId('contact-email').addEventListener('invalid', (event) => {
-  event.target.closest('details').open = true;
-});
-
 copyReceipt.addEventListener('click', async () => {
   const { code } = lastReceipt;
   try {
@@ -773,6 +790,19 @@ byId('link-receipt').addEventListener('click', () => {
   chooseMode('private');
 });
 
+function showPublicMap() {
+  if (!window.L) {
+    byId('map-unavailable').hidden = false;
+    return;
+  }
+  byId('public-map').hidden = false;
+  if (!publicMap) {
+    publicMap = createMap('public-map', 14);
+    publicMarkers = L.layerGroup().addTo(publicMap);
+  }
+  requestAnimationFrame(() => publicMap.invalidateSize());
+}
+
 function addPublishedEntry(entry) {
   const list = byId('public-list');
   const item = document.createElement('li');
@@ -793,13 +823,7 @@ function addPublishedEntry(entry) {
   item.append(head, summary, details);
   list.append(item);
 
-  if (!entry.area || !window.L) return;
-  byId('public-map').hidden = false;
-  byId('map-legend').hidden = false;
-  if (!publicMap) {
-    publicMap = createMap('public-map', 14);
-    publicMarkers = L.layerGroup().addTo(publicMap);
-  }
+  if (!entry.area || !publicMap) return;
   const key = entry.area.label;
   let area = mapAreas.get(key);
   if (!area) {
@@ -849,7 +873,8 @@ async function loadPublished() {
     more.textContent = 'Ver más reclamos';
     more.hidden = !payload.has_more;
     state.textContent = byId('public-list').children.length ? ''
-      : publicFilter ? 'No hay reclamos publicados con ese estado.' : 'Todavía no hay reclamos publicados.';
+      : publicFilter ? 'No hay reclamos publicados con ese estado.'
+        : 'Todavía no hay reclamos publicados. Los reclamos aprobados aparecerán acá y en el mapa.';
     if (publicMap && mapAreas.size) requestAnimationFrame(() => publicMap.invalidateSize());
   } catch (failure) {
     if (revision !== publicRevision) return;
@@ -870,9 +895,8 @@ function reloadPublished(status) {
   publicFilter = status;
   pageNumber = 0;
   byId('public-list').replaceChildren();
-  byId('public-map').hidden = true;
-  byId('map-legend').hidden = true;
   byId('more-public').hidden = true;
+  publicMap?.closePopup();
   publicMarkers?.clearLayers();
   mapAreas.clear();
   mapFilters.forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.mapStatus === status)));
