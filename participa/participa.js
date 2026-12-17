@@ -290,9 +290,15 @@ function removePoint(restoreFocus = false) {
 byId('remove-pin').addEventListener('click', () => removePoint(true));
 
 const previewUrls = {};
+const photoPicker = byId('photo');
+const cameraPicker = byId('photo-camera');
+
+function selectedPhoto() {
+  return cameraPicker.files[0] ?? photoPicker.files[0];
+}
+
 function updatePreview(kind) {
-  const input = byId(kind);
-  const file = input.files[0];
+  const file = kind === 'photo' ? selectedPhoto() : byId(kind).files[0];
   if (previewUrls[kind]) {
     URL.revokeObjectURL(previewUrls[kind]);
     delete previewUrls[kind];
@@ -330,7 +336,7 @@ function loadPhotoReader() {
 }
 
 async function readPhotoLocation() {
-  const file = byId('photo').files[0];
+  const file = selectedPhoto();
   if (!file || !['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) return;
 
   const revision = selectionRevision;
@@ -338,7 +344,7 @@ async function readPhotoLocation() {
   try {
     const exif = await loadPhotoReader();
     const point = await exif.gps(file);
-    if (!point || revision !== selectionRevision || byId('photo').files[0] !== file || reference.value.trim() || byId('gps').disabled) return;
+    if (!point || revision !== selectionRevision || selectedPhoto() !== file || reference.value.trim() || byId('gps').disabled) return;
     const lat = point.latitude;
     const lng = point.longitude;
     if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return;
@@ -350,17 +356,29 @@ async function readPhotoLocation() {
   }
 }
 
-for (const kind of ['photo', 'pdf']) {
-  byId(kind).addEventListener('change', () => {
-    updatePreview(kind);
-    if (kind === 'photo') readPhotoLocation();
-  });
-  byId('remove-' + kind).addEventListener('click', () => {
-    byId(kind).value = '';
-    updatePreview(kind);
-    byId(kind).focus();
+for (const input of [photoPicker, cameraPicker]) {
+  input.addEventListener('change', () => {
+    if (input.files.length) {
+      const otherPicker = input === photoPicker ? cameraPicker : photoPicker;
+      otherPicker.value = '';
+    }
+    updatePreview('photo');
+    readPhotoLocation();
   });
 }
+byId('remove-photo').addEventListener('click', () => {
+  const usedCamera = cameraPicker.files.length > 0;
+  photoPicker.value = '';
+  cameraPicker.value = '';
+  updatePreview('photo');
+  (usedCamera ? cameraPicker : photoPicker).focus();
+});
+byId('pdf').addEventListener('change', () => updatePreview('pdf'));
+byId('remove-pdf').addEventListener('click', () => {
+  byId('pdf').value = '';
+  updatePreview('pdf');
+  byId('pdf').focus();
+});
 
 async function compressPhoto(photo) {
   if (photo.size > 20 * 1024 * 1024) throw new Error('Elegí una foto de hasta 20 MB para reducirla.');
@@ -497,8 +515,8 @@ function renderStatus({ status, days_elapsed: days, public_update: update }) {
 }
 
 formSubmit('send', 'Enviando…', async (data) => {
-  const photo = data.get('photo');
-  if (photo.size) {
+  const photo = selectedPhoto();
+  if (photo?.size) {
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(photo.type)) throw new Error('Elegí una foto en JPG, PNG o WebP.');
     const image = await compressPhoto(photo);
     if (image.size > 4 * 1024 * 1024) throw new Error('La foto reducida supera los 4 MB. Elegí una más liviana.');
