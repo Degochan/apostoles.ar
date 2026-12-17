@@ -6,8 +6,8 @@
   <meta name="referrer" content="no-referrer">
   <meta name="description" content="Reportá un problema en Apóstoles, proponé una idea o consultá el estado de tu envío.">
   <title>Participá en Apóstoles | apostoles.ar</title>
-  <link rel="stylesheet" href="participa.css">
-  <script defer src="participa.js"></script>
+  <link rel="stylesheet" href="participa.css?v=2">
+  <script defer src="participa.js?v=2"></script>
 </head>
 <body>
   <header class="masthead">
@@ -93,6 +93,10 @@
 
       <section id="result" class="result" aria-live="polite" aria-atomic="true" hidden>
         <p id="message"></p>
+        <div id="public-update" hidden>
+          <h3>Novedad para el vecino</h3>
+          <p id="public-update-text"></p>
+        </div>
         <output id="receipt" hidden></output>
         <button id="check-receipt" type="button" hidden>Consultar con este código</button>
       </section>

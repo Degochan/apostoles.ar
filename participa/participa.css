@@ -41,6 +41,8 @@ textarea { resize: vertical; display: block; }
 .location-actions { display: flex; gap: .45rem; flex-wrap: wrap; margin-top: .6rem; }
 .result, .error { margin: 1rem 0; padding: .85rem 1rem; border-left: .25rem solid var(--pine); background: #e9f3e9; }
 .result p { margin: 0; }
+#public-update h3 { margin: .75rem 0 .2rem; font-size: 1rem; }
+#public-update-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .result output { display: block; font: 700 .95rem/1.5 ui-monospace, monospace; overflow-wrap: anywhere; margin-top: .55rem; user-select: all; }
 .result button { margin-top: .8rem; }
 .error { border-color: #973d28; background: #fbece6; color: #702917; }

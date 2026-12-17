@@ -10,6 +10,7 @@ const lookup = byId('lookup');
 const modeButtons = [...document.querySelectorAll('[data-mode]')];
 const result = byId('result');
 const message = byId('message');
+const publicUpdate = byId('public-update');
 const error = byId('error');
 const receipt = byId('receipt');
 const checkReceipt = byId('check-receipt');
@@ -25,6 +26,10 @@ function clearFeedback() {
   result.hidden = true;
   error.hidden = true;
   error.textContent = '';
+  if (publicUpdate) {
+    publicUpdate.hidden = true;
+    byId('public-update-text').textContent = '';
+  }
 }
 
 function chooseMode(mode) {
@@ -196,7 +201,11 @@ handle(send, 'Enviando…', async (data) => {
 
 handle(lookup, 'Consultando…', async (data) => {
   data.set('code', data.get('code').trim());
-  const { status, days_elapsed: days } = await post('/lookup', data);
+  const { status, days_elapsed: days, public_update: update } = await post('/lookup', data);
+  if (publicUpdate && update) {
+    byId('public-update-text').textContent = update;
+    publicUpdate.hidden = false;
+  }
   message.textContent = status + ' · ' + days + (days === 1 ? ' día transcurrido' : ' días transcurridos');
   receipt.hidden = true;
   checkReceipt.hidden = true;
