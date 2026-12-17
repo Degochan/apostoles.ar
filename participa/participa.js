@@ -5,6 +5,8 @@ const api = ['localhost', '127.0.0.1'].includes(location.hostname)
   : (location.hostname === 'apostoles.ar' ? 'https://gestion.lafragata.net/api/citizen-intake' : '/api/citizen-intake');
 const byId = (id) => document.getElementById(id);
 const modes = { problem: 'send', published: 'published', lookup: 'lookup', idea: 'idea-send', private: 'private' };
+const hashes = { problem: '#reclamo', idea: '#idea', published: '#mapa', lookup: '#consulta', private: '#mis-pedidos' };
+const lastReceiptButton = byId('last-receipt');
 const modeButtons = [...document.querySelectorAll('[data-mode]')];
 const center = [-27.914, -55.754];
 const mapBounds = [[-28.000, -55.845], [-27.810, -55.655]];
@@ -16,10 +18,14 @@ const result = byId('result');
 const error = byId('error');
 const receipt = byId('receipt');
 const receiptButton = byId('check-receipt');
+const copyReceipt = byId('copy-receipt');
+const copyStatus = byId('copy-status');
+const newReceipt = byId('new-receipt');
 const privateThread = byId('private-thread');
 const publicUpdate = byId('public-update');
 const publicUpdateText = byId('public-update-text');
-let receiptData;
+let activeMode;
+let lastReceipt;
 let privateToken;
 let otpChallenge;
 let requestId;
@@ -49,46 +55,73 @@ function clearFeedback() {
   receipt.hidden = true;
   receipt.textContent = '';
   receiptButton.hidden = true;
+  copyReceipt.hidden = true;
+  newReceipt.hidden = true;
+  copyStatus.textContent = '';
   byId('link-receipt').hidden = true;
 }
 
-function chooseMode(mode, jumpToPanel = false) {
-  clearFeedback();
-  receiptData = undefined;
-  clearPrivateThread();
-  const showMap = ['problem', 'idea', 'published'].includes(mode);
-  for (const id of Object.values(modes)) {
-    byId(id).hidden = id === 'published' ? !showMap : id !== modes[mode];
+function modeFromHash() {
+  return Object.keys(hashes).find((mode) => hashes[mode] === location.hash) ?? 'problem';
+}
+
+function chooseMode(mode, jumpToPanel = false, fromLocation = false) {
+  if (!fromLocation && location.hash !== hashes[mode]) {
+    history.pushState(null, '', hashes[mode]);
   }
-  byId('portal-grid').classList.toggle('single', !showMap);
+  if (jumpToPanel && mode === activeMode && !receipt.hidden) {
+    focusResult();
+    return;
+  }
+  const focusedPanel = fromLocation && activeMode && byId('portal-grid').contains(document.activeElement);
+  activeMode = mode;
+  clearFeedback();
+  clearPrivateThread();
+  const isSubmission = mode === 'problem' || mode === 'idea';
+  for (const [key, id] of Object.entries(modes)) {
+    byId(id).hidden = key !== mode;
+  }
+  byId('submission-guide').hidden = !isSubmission;
+  byId('portal-grid').classList.toggle('single', !isSubmission && mode !== 'published');
   byId('portal-grid').classList.toggle('map-only', mode === 'published');
-  byId('page-title').textContent = ({ private: 'Mis pedidos', lookup: 'Consultar un envío' })[mode] || 'Reclamos de Apóstoles';
-  byId('page-description').textContent = ({
-    private: 'Consultá tus reclamos e ideas y conversá con Gestión.',
-    lookup: 'Usá el código que recibiste al enviar un reclamo o una idea.',
-  })[mode] || 'Ubicá un problema, contanos qué pasó y seguí su estado.';
   modeButtons.forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.mode === mode)));
-  if (showMap) {
-    if (mode === 'published' && jumpToPanel) reloadPublished('');
-    else if (pageNumber === 0) loadPublished();
+  if (mode === 'published') {
+    if (pageNumber === 0) loadPublished();
     requestAnimationFrame(() => publicMap?.invalidateSize());
   }
   if (mode === 'idea') {
     byId('idea-follow-up').textContent = privateToken
       ? 'Como ingresaste a Mis pedidos, esta idea quedará vinculada a tu celular verificado.'
-      : 'Podés enviarla sin cuenta. Si la vinculás a un celular verificado, podés conversar con Gestión.';
+      : 'Tu idea llega a Gestión. Cuando la envíes, vas a recibir un código para seguirla.';
   }
   if (mode === 'private') {
     if (privateToken) showDashboard();
     else openPrivateAccess();
   }
-  if (jumpToPanel && showMap) {
-    byId(modes[mode]).scrollIntoView({ block: 'start' });
-    if (mode === 'problem' && pinMap) requestAnimationFrame(() => pinMap.invalidateSize());
+  if (mode === 'problem' && pinMap) requestAnimationFrame(() => pinMap.invalidateSize());
+  if (jumpToPanel || focusedPanel) {
+    const heading = byId(modes[mode]).querySelector('h2');
+    heading.tabIndex = -1;
+    heading.focus({ preventScroll: true });
+    if (jumpToPanel) heading.scrollIntoView({ block: 'nearest' });
   }
 }
 
 modeButtons.forEach((button) => button.addEventListener('click', () => chooseMode(button.dataset.mode, true)));
+document.querySelector('.wordmark').addEventListener('click', (event) => {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  chooseMode('problem', true);
+});
+document.querySelector('.skip-link').addEventListener('click', (event) => {
+  event.preventDefault();
+  byId('contenido').focus();
+});
+window.addEventListener('hashchange', () => {
+  if (location.hash && !Object.values(hashes).includes(location.hash)) return;
+  const mode = modeFromHash();
+  if (mode !== activeMode) chooseMode(mode, false, true);
+});
 
 function createMap(id, zoom) {
   if (!window.L) return null;
@@ -126,6 +159,7 @@ function openPinMap({ focus = true } = {}) {
     return;
   }
   byId('pin-picker').hidden = false;
+  byId('open-pin').setAttribute('aria-expanded', 'true');
   if (!pinMap) {
     pinMap = createMap('pin-map', 15);
     pinMap.on('click', (event) => choosePoint(event.latlng, 'Punto elegido en el mapa.'));
@@ -139,7 +173,14 @@ function openPinMap({ focus = true } = {}) {
   if (focus) byId('pin-map').focus();
 }
 
-byId('open-pin').addEventListener('click', () => openPinMap());
+byId('open-pin').addEventListener('click', () => {
+  if (byId('pin-picker').hidden) {
+    openPinMap();
+  } else {
+    byId('pin-picker').hidden = true;
+    byId('open-pin').setAttribute('aria-expanded', 'false');
+  }
+});
 byId('map-center').addEventListener('click', () => choosePoint(pinMap.getCenter(), 'Centro del mapa elegido.'));
 
 byId('gps').addEventListener('click', () => {
@@ -186,7 +227,10 @@ function updatePreview(kind) {
   const image = kind === 'photo';
   const node = byId(image ? 'photo-image' : 'pdf-frame');
   node.removeAttribute('src');
-  if (!image) byId('pdf-open').removeAttribute('href');
+  if (!image) {
+    byId('pdf-open').removeAttribute('href');
+    byId('pdf-details').open = false;
+  }
   byId(kind + '-preview').hidden = !file;
   if (!file) return;
   byId(kind + '-name').textContent = file.name + ' · ' + (file.size / (1024 * 1024)).toFixed(1) + ' MB';
@@ -340,16 +384,37 @@ function formSubmit(id, label, handler) {
   });
 }
 
-function showReceipt(text, code) {
-  receiptData = code;
+function focusResult() {
+  result.hidden = false;
+  result.focus();
+}
+
+function saveReceipt(text, code, mode) {
+  lastReceipt = { text, code, mode };
+  lastReceiptButton.hidden = false;
+  if (activeMode === mode) showReceipt();
+}
+
+function showReceipt() {
+  clearFeedback();
+  const { text, code, mode } = lastReceipt;
+  if (activeMode === mode) byId(modes[mode]).hidden = true;
+  newReceipt.textContent = mode === 'problem' ? 'Hacer otro reclamo' : 'Proponer otra idea';
+  newReceipt.hidden = false;
   byId('message').textContent = text;
   receipt.textContent = code;
   receipt.hidden = false;
   receiptButton.textContent = 'Consultar con este código';
   receiptButton.hidden = false;
-  byId('link-receipt').hidden = false;
-  result.hidden = false;
-  result.scrollIntoView({ block: 'nearest' });
+  copyReceipt.hidden = !navigator.clipboard;
+  focusResult();
+  if (privateToken) {
+    byId('link-receipt').hidden = false;
+  } else {
+    request('/private/availability').then(({ available }) => {
+      if (!receipt.hidden && lastReceipt.code === code) byId('link-receipt').hidden = !available;
+    }).catch(() => {});
+  }
 }
 
 function renderStatus({ status, days_elapsed: days, public_update: update }) {
@@ -358,7 +423,7 @@ function renderStatus({ status, days_elapsed: days, public_update: update }) {
     publicUpdateText.textContent = update;
     publicUpdate.hidden = false;
   }
-  result.hidden = false;
+  focusResult();
 }
 
 formSubmit('send', 'Enviando…', async (data) => {
@@ -383,12 +448,13 @@ formSubmit('send', 'Enviando…', async (data) => {
   removePoint();
   updatePreview('photo');
   updatePreview('pdf');
-  showReceipt('Recibimos tu reclamo. Guardá este código de seguimiento.', code);
+  saveReceipt('Recibimos tu reclamo. Guardá este código de seguimiento.', code, 'problem');
 });
 
 formSubmit('lookup', 'Consultando…', async (data) => {
   data.set('code', data.get('code').trim());
-  renderStatus(await request('/lookup', data));
+  const status = await request('/lookup', data);
+  if (activeMode === 'lookup') renderStatus(status);
 });
 
 function renderThread(messages) {
@@ -449,7 +515,7 @@ async function openPrivateAccess() {
   alternative.hidden = false;
 }
 
-byId('lookup-instead').addEventListener('click', () => chooseMode('lookup'));
+byId('lookup-instead').addEventListener('click', () => chooseMode('lookup', true));
 
 function privatePanel(id) {
   for (const name of ['access-unavailable', 'otp-start', 'otp-verify', 'dashboard', 'profile-form']) {
@@ -536,7 +602,7 @@ formSubmit('idea-send', 'Enviando…', async (data) => {
   const payload = await request(authenticated ? '/ideas' : '/submissions', data, authenticated);
   byId('idea-send').reset();
   if (!authenticated) {
-    showReceipt('Recibimos tu propuesta. Guardá el código para consultarla o vincularla.', payload.code);
+    saveReceipt('Recibimos tu propuesta. Guardá este código de seguimiento.', payload.code, 'idea');
     return;
   }
   chooseMode('private');
@@ -676,14 +742,34 @@ formSubmit('idea-message', 'Enviando…', async (data) => {
   renderThread(payload.conversation);
 });
 
+lastReceiptButton.addEventListener('click', showReceipt);
+newReceipt.addEventListener('click', () => {
+  clearFeedback();
+  chooseMode(lastReceipt.mode, true);
+});
+
+byId('contact-email').addEventListener('invalid', (event) => {
+  event.target.closest('details').open = true;
+});
+
+copyReceipt.addEventListener('click', async () => {
+  const { code } = lastReceipt;
+  try {
+    await navigator.clipboard.writeText(code);
+    if (!receipt.hidden && lastReceipt.code === code) copyStatus.textContent = 'Código copiado.';
+  } catch {
+    if (!receipt.hidden && lastReceipt.code === code) copyStatus.textContent = 'No se pudo copiar. Podés seleccionar el código y copiarlo.';
+  }
+});
+
 receiptButton.addEventListener('click', () => {
-  const code = receiptData;
+  const { code } = lastReceipt;
   chooseMode('lookup');
   byId('code').value = code;
   byId('lookup').requestSubmit();
 });
 byId('link-receipt').addEventListener('click', () => {
-  pendingLinkCode = receiptData;
+  pendingLinkCode = lastReceipt.code;
   chooseMode('private');
 });
 
@@ -802,4 +888,4 @@ window.addEventListener('pageshow', (event) => {
   if (event.persisted && privateToken) localLogout();
 });
 byId('reception').hidden = false;
-chooseMode('problem');
+chooseMode(modeFromHash(), false, true);
