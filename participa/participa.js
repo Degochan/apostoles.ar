@@ -9,7 +9,6 @@ const hashes = { problem: '#reclamo', idea: '#idea', published: '#mapa', lookup:
 const lastReceiptButton = byId('last-receipt');
 const modeButtons = [...document.querySelectorAll('[data-mode]')];
 const center = [-27.914, -55.754];
-const reference = byId('reference');
 const latitude = byId('latitude');
 const longitude = byId('longitude');
 const gpsStatus = byId('gps-status');
@@ -35,6 +34,8 @@ let pendingLinkCode;
 let pickingPoint = false;
 let pin;
 let publicMap;
+let coverage;
+let coverageRequest;
 let publicMarkers;
 const mapAreas = new Map();
 let pageNumber = 0;
@@ -163,6 +164,46 @@ function focusMap() {
   map.scrollIntoView({ block: 'nearest' });
 }
 
+function ringIncludes({ lat, lng }, ring) {
+  let inside = false;
+  const epsilon = 1e-9;
+  for (let i = 1; i < ring.length; i++) {
+    const [x1, y1] = ring[i - 1];
+    const [x2, y2] = ring[i];
+    const cross = (lng - x1) * (y2 - y1) - (lat - y1) * (x2 - x1);
+    if (Math.abs(cross) <= epsilon * Math.hypot(x2 - x1, y2 - y1)
+        && lng >= Math.min(x1, x2) - epsilon && lng <= Math.max(x1, x2) + epsilon
+        && lat >= Math.min(y1, y2) - epsilon && lat <= Math.max(y1, y2) + epsilon) return true;
+    if ((y1 > lat) !== (y2 > lat) && lng < x1 + (lat - y1) * (x2 - x1) / (y2 - y1)) inside = !inside;
+  }
+  return inside;
+}
+
+function inCoverage({ lat, lng }) {
+  const point = { lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) };
+  return coverage?.coordinates.some(([outside, ...holes]) =>
+    ringIncludes(point, outside) && !holes.some((ring) => ringIncludes(point, ring)));
+}
+
+function loadCoverage() {
+  coverageRequest ??= request('/coverage').then((geometry) => {
+    coverage = geometry;
+    return coverage;
+  }).catch((failure) => {
+    coverageRequest = undefined;
+    throw failure;
+  });
+  return coverageRequest;
+}
+
+function locationMessage(message) {
+  gpsStatus.textContent = message;
+  if (!latitude.value) {
+    byId('draft-location').textContent = message;
+    byId('draft-location').hidden = false;
+  }
+}
+
 function showDraftPin(point) {
   if (!publicMap) return;
   if (!pin) {
@@ -170,23 +211,31 @@ function showDraftPin(point) {
       icon: L.divIcon({ className: 'draft-pin', html: '<span aria-hidden="true">+</span>', iconSize: [31, 31], iconAnchor: [15, 15] }),
       draggable: true, zIndexOffset: 1000, alt: 'Punto de tu borrador', title: 'Punto privado de tu borrador',
     }).addTo(publicMap);
-    pin.on('dragend', () => choosePoint(pin.getLatLng(), 'Punto ajustado.'));
+    pin.on('dragend', () => {
+      if (!choosePoint(pin.getLatLng(), 'Punto ajustado.')) {
+        pin.setLatLng([Number(latitude.value), Number(longitude.value)]);
+      }
+    });
   } else {
     pin.setLatLng(point);
   }
 }
 
 function choosePoint(point, description) {
+  if (!inCoverage(point)) {
+    locationMessage(coverage ? 'Ese punto queda fuera del municipio de Apóstoles.' : 'Todavía no pudimos cargar el límite. Intentá de nuevo.');
+    return false;
+  }
   selectionRevision++;
   latitude.value = point.lat.toFixed(6);
   longitude.value = point.lng.toFixed(6);
-  reference.required = false;
   byId('remove-pin').hidden = false;
   const draftLocation = byId('draft-location');
   draftLocation.textContent = 'Punto privado marcado. Podés ajustarlo en el mapa.';
   draftLocation.hidden = false;
   gpsStatus.textContent = description;
   showDraftPin(point);
+  return true;
 }
 
 function keepDraftVisible(point) {
@@ -202,14 +251,21 @@ function keepDraftVisible(point) {
 }
 
 function draftAt(point, description) {
+  if (!choosePoint(point, description)) return;
   setPicking(false);
   publicMap?.closePopup();
-  choosePoint(point, description);
   chooseMode('problem', true);
   keepDraftVisible(point);
 }
 
 function offerReclamo(point, focus = false) {
+  if (!inCoverage(point)) {
+    const message = coverage ? 'Ese punto queda fuera del municipio de Apóstoles.' : 'Todavía no pudimos cargar el límite. Intentá de nuevo.';
+    locationMessage(message);
+    L.popup().setLatLng(point).setContent(message).openOn(publicMap);
+    if (!coverage) loadCoverage().then(applyCoverageToMap).catch(() => {});
+    return;
+  }
   const content = document.createElement('div');
   const title = document.createElement('strong');
   title.textContent = '¿Hay un problema acá?';
@@ -232,7 +288,7 @@ function offerReclamo(point, focus = false) {
 function startPicking() {
   if (!publicMap) {
     chooseMode('problem', true);
-    gpsStatus.textContent = 'El mapa no está disponible. Escribí una referencia o usá tu ubicación.';
+    gpsStatus.textContent = 'El mapa no está disponible. Podés usar tu ubicación si estás en el lugar del problema.';
     return;
   }
   chooseMode('published');
@@ -258,26 +314,27 @@ byId('map-center').addEventListener('click', () => offerReclamo(publicMap.getCen
 
 byId('gps').addEventListener('click', () => {
   if (!navigator.geolocation) {
-    gpsStatus.textContent = 'Podés elegir un punto o escribir una referencia.';
+    gpsStatus.textContent = 'Podés elegir un punto en el mapa.';
     return;
   }
   const gps = byId('gps');
   const revision = selectionRevision;
+  const limit = loadCoverage().catch(() => null);
   gps.disabled = true;
   gpsStatus.textContent = 'Buscando ubicación…';
-  navigator.geolocation.getCurrentPosition(({ coords }) => {
+  navigator.geolocation.getCurrentPosition(async ({ coords }) => {
+    await limit;
     gps.disabled = false;
     if (revision !== selectionRevision || activeMode === 'private') return;
     draftAt({ lat: coords.latitude, lng: coords.longitude }, 'Ubicación GPS agregada.');
   }, () => {
     gps.disabled = false;
-    if (revision === selectionRevision) gpsStatus.textContent = 'No pudimos obtener el GPS. Elegí el punto o escribí una referencia.';
+    if (revision === selectionRevision) gpsStatus.textContent = 'No pudimos obtener el GPS. Elegí el punto en el mapa.';
   }, { timeout: 10000 });
 });
 
 function removePoint(restoreFocus = false) {
   selectionRevision++;
-  reference.required = true;
   latitude.value = '';
   longitude.value = '';
   gpsStatus.textContent = '';
@@ -429,15 +486,21 @@ async function readPhotoLocation() {
   if (!file || !['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) return;
 
   const revision = selectionRevision;
-  if (latitude.value || reference.value.trim() || byId('gps').disabled) return;
+  if (latitude.value || byId('gps').disabled) return;
   try {
     const exif = await loadPhotoReader();
     const point = await exif.gps(file);
-    if (!point || revision !== selectionRevision || selectedPhoto() !== file || reference.value.trim() || byId('gps').disabled) return;
+    if (!point) return;
+    await loadCoverage();
+    if (revision !== selectionRevision || selectedPhoto() !== file || byId('gps').disabled) return;
     const lat = point.latitude;
     const lng = point.longitude;
     if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return;
 
+    if (!inCoverage({ lat, lng })) {
+      locationMessage('La foto quedó adjunta. Su ubicación está fuera del municipio. Marcá el punto del reclamo en el mapa.');
+      return;
+    }
     choosePoint({ lat, lng }, 'Ubicación tomada de la foto.');
     keepDraftVisible([lat, lng]);
   } catch {
@@ -525,12 +588,14 @@ async function request(path, body, authenticated = false) {
     const fields = {
       photo: 'Elegí una foto en JPG, PNG o WebP de hasta 4 MB.',
       pdf: 'Elegí un PDF válido de hasta 5 MB.',
-      reference: 'Escribí una referencia o agregá un punto.',
+      longitude: 'Marcá dónde ocurre el problema en Apóstoles.',
       phone: 'Indicá el celular con los diez dígitos nacionales, incluido el código de área.',
       code: 'Revisá los 32 caracteres del código.',
       otp: 'El código temporal es incorrecto, venció o ya fue usado.',
     };
-    throw new Error(fields[Object.keys(payload.errors ?? {})[0]] || 'Revisá los datos e intentá de nuevo.');
+    const field = Object.keys(payload.errors ?? {})[0];
+    const locationError = field === 'latitude' ? payload.errors.latitude[0] : null;
+    throw new Error(locationError || fields[field] || 'Revisá los datos e intentá de nuevo.');
   }
   if (!response.ok) throw new Error(errors[response.status] || 'No pudimos completar la solicitud. Volvé a intentar.');
   return response.json();
@@ -607,6 +672,7 @@ function renderStatus({ status, days_elapsed: days, public_update: update }) {
 }
 
 formSubmit('send', 'Enviando…', async (data) => {
+  if (!latitude.value || !longitude.value) throw new Error('Para enviar el reclamo, marcá un punto dentro del municipio de Apóstoles.');
   const photo = selectedPhoto();
   closeWebcam();
   if (photo?.size) {
@@ -951,7 +1017,28 @@ byId('link-receipt').addEventListener('click', () => {
   chooseMode('private');
 });
 
+let coverageLayer;
+
+function applyCoverageToMap(geometry) {
+  if (!publicMap || coverageLayer || byId('published').hidden) return;
+  coverageLayer = L.geoJSON(geometry, {
+    interactive: false, style: { color: '#235a47', weight: 2, dashArray: '5 5', fillOpacity: 0.12 },
+  }).addTo(publicMap);
+  const bounds = coverageLayer.getBounds();
+  publicMap.setMinZoom(publicMap.getBoundsZoom(bounds, false, [36, 36]));
+  publicMap.setMaxBounds(bounds.pad(0.08));
+  byId('fit-coverage').hidden = false;
+}
+
+byId('fit-coverage').addEventListener('click', () => {
+  publicMap.fitBounds(coverageLayer.getBounds(), { padding: [18, 18], animate: false });
+  focusMap();
+});
+
 function showPublicMap() {
+  loadCoverage().then(applyCoverageToMap).catch(() => {
+    locationMessage('No pudimos cargar el límite del municipio. Volvé a intentar.');
+  });
   if (!window.L) {
     byId('map-unavailable').hidden = false;
     return;
@@ -959,7 +1046,7 @@ function showPublicMap() {
   byId('public-map').hidden = false;
   if (!publicMap) {
     publicMap = L.map('public-map', {
-      scrollWheelZoom: false, fadeAnimation: false, maxZoom: 18, minZoom: 12,
+      scrollWheelZoom: false, fadeAnimation: false, maxZoom: 18, minZoom: 9,
     }).setView(center, matchMedia('(max-width: 47.5rem)').matches ? 13 : 14);
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
