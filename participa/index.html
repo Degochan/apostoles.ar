@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="Reportá un problema en Apóstoles, proponé una idea o consultá el estado de tu envío.">
+  <title>Participá en Apóstoles | apostoles.ar</title>
+  <link rel="stylesheet" href="participa.css">
+  <script defer src="participa.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="frame">
+      <a class="wordmark" href="https://apostoles.ar/">apostoles.ar</a>
+      <h1>Participá en Apóstoles</h1>
+      <p>Contanos qué pasa en tu barrio o compartí una idea para la ciudad.</p>
+    </div>
+  </header>
+  <main class="frame">
+    <noscript><p>Activá JavaScript para enviar o consultar un pedido.</p></noscript>
+    <div id="reception" hidden>
+      <nav aria-label="Opciones de participación">
+        <button type="button" data-mode="problem" aria-pressed="true" aria-controls="send">Reportar un problema</button>
+        <button type="button" data-mode="idea" aria-pressed="false" aria-controls="send">Proponer una idea</button>
+        <button type="button" data-mode="lookup" aria-pressed="false" aria-controls="lookup">Consultar envío</button>
+      </nav>
+      <form id="send" method="post">
+        <h2 id="send-title">Reportar un problema</h2>
+        <input type="hidden" name="type" value="problem">
+        <fieldset id="category-fields">
+          <label for="category">Categoría</label>
+          <select id="category" name="category" required>
+            <option value="">Elegí una categoría</option>
+            <option>Calles</option>
+            <option>Alumbrado</option>
+            <option>Postes</option>
+            <option>Espacios verdes</option>
+            <option>Otros</option>
+          </select>
+        </fieldset>
+        <div class="field">
+          <label for="description">Descripción</label>
+          <textarea id="description" name="description" required maxlength="4000" rows="4"></textarea>
+        </div>
+        <fieldset id="location-fields">
+          <legend>Ubicación</legend>
+          <label for="reference">Calle, esquina o referencia</label>
+          <input id="reference" name="reference" maxlength="500" required>
+          <p class="hint">Escribí una referencia, usá el GPS o indicá las coordenadas del punto.</p>
+          <div class="location-actions">
+            <button type="button" id="gps">Usar mi ubicación</button>
+            <button type="button" id="remove-gps" hidden>Quitar coordenadas</button>
+          </div>
+          <p id="gps-status" class="hint" role="status"></p>
+          <details id="manual-point">
+            <summary>Ingresar coordenadas</summary>
+            <div class="coordinate-fields">
+              <div><label for="latitude">Latitud</label><input id="latitude" name="latitude" type="number" min="-90" max="90" step="any" inputmode="decimal"></div>
+              <div><label for="longitude">Longitud</label><input id="longitude" name="longitude" type="number" min="-180" max="180" step="any" inputmode="decimal"></div>
+            </div>
+          </details>
+        </fieldset>
+        <fieldset id="idea-fields" hidden disabled>
+          <label for="neighborhood">Barrio <span>(opcional)</span></label>
+          <input id="neighborhood" name="neighborhood" maxlength="160">
+        </fieldset>
+        <div class="field">
+          <label for="contact">Teléfono o correo de contacto <span>(opcional)</span></label>
+          <input id="contact" name="contact" maxlength="200" autocapitalize="off" autocomplete="off">
+        </div>
+        <fieldset>
+          <legend>Adjuntos opcionales</legend>
+          <label for="photo">Foto <span>JPG, PNG o WebP</span></label>
+          <input type="file" id="photo" name="photo" accept="image/jpeg,image/png,image/webp" aria-describedby="photo-hint">
+          <p class="hint" id="photo-hint">Hasta 4 MB después de reducirla.</p>
+          <label for="pdf">Documento PDF <span>hasta 5 MB</span></label>
+          <input type="file" id="pdf" name="pdf" accept="application/pdf,.pdf">
+        </fieldset>
+        <div hidden aria-hidden="true"><label>Dejá este campo vacío <input name="website" tabindex="-1" autocomplete="off"></label></div>
+        <p class="hint">Gestión recibe tu descripción, ubicación, contacto y adjuntos de forma privada.</p>
+        <button class="primary" type="submit">Enviar a revisión</button>
+      </form>
+
+      <form id="lookup" method="post" hidden>
+        <h2>Consultar envío</h2>
+        <div class="field">
+          <label for="code">Código de seguimiento</label>
+          <input id="code" name="code" maxlength="40" required autocapitalize="off" autocomplete="off" spellcheck="false">
+        </div>
+        <button class="primary" type="submit">Consultar estado</button>
+      </form>
+
+      <section id="result" class="result" aria-live="polite" aria-atomic="true" hidden>
+        <p id="message"></p>
+        <output id="receipt" hidden></output>
+        <button id="check-receipt" type="button" hidden>Consultar con este código</button>
+      </section>
+      <p id="error" class="error" role="alert" hidden></p>
+    </div>
+  </main>
+</body>
+</html>
