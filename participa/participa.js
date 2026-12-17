@@ -81,6 +81,7 @@ function chooseMode(mode, jumpToPanel = false, fromLocation = false) {
   byId('task-panel').hidden = mode === 'published';
   byId('portal-grid').classList.toggle('panel-open', mode !== 'published' && !privateView);
   if (mode !== 'published') setPicking(false);
+  if (mode !== 'problem') closeWebcam();
   for (const [key, id] of Object.entries(modes)) {
     byId(id).hidden = key === 'published' ? privateView : key !== panelMode;
   }
@@ -292,10 +293,98 @@ byId('remove-pin').addEventListener('click', () => removePoint(true));
 const previewUrls = {};
 const photoPicker = byId('photo');
 const cameraPicker = byId('photo-camera');
+const webcamPanel = byId('webcam-panel');
+const webcamOpen = byId('webcam-open');
+const webcamPreview = byId('webcam-preview');
+const webcamCapture = byId('webcam-capture');
+const webcamStatus = byId('webcam-status');
+let webcamPhoto;
+let webcamAttempt = 0;
 
 function selectedPhoto() {
-  return cameraPicker.files[0] ?? photoPicker.files[0];
+  return webcamPhoto ?? cameraPicker.files[0] ?? photoPicker.files[0];
 }
+
+function closeWebcam() {
+  webcamAttempt++;
+  webcamPreview.srcObject?.getTracks().forEach((track) => track.stop());
+  webcamPreview.srcObject = null;
+  webcamPreview.hidden = true;
+  webcamPanel.hidden = true;
+  webcamCapture.disabled = true;
+  webcamStatus.textContent = '';
+  webcamOpen.setAttribute('aria-expanded', 'false');
+}
+
+webcamOpen.hidden = !navigator.mediaDevices?.getUserMedia;
+webcamOpen.addEventListener('click', async () => {
+  if (!webcamPanel.hidden) {
+    closeWebcam();
+    return;
+  }
+  webcamPanel.hidden = false;
+  webcamOpen.setAttribute('aria-expanded', 'true');
+  webcamStatus.textContent = 'Esperando acceso a la cámara…';
+  const attempt = ++webcamAttempt;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+    if (attempt !== webcamAttempt) {
+      stream.getTracks().forEach((track) => track.stop());
+      return;
+    }
+    webcamPreview.srcObject = stream;
+    webcamPreview.hidden = false;
+    await webcamPreview.play();
+    if (attempt === webcamAttempt) webcamStatus.textContent = '';
+  } catch {
+    if (attempt === webcamAttempt) {
+      closeWebcam();
+      webcamPanel.hidden = false;
+      webcamOpen.setAttribute('aria-expanded', 'true');
+      webcamStatus.textContent = 'No se pudo abrir la cámara. Revisá el permiso en tu navegador o elegí una foto.';
+    }
+  }
+});
+
+webcamPreview.addEventListener('loadeddata', () => {
+  if (webcamPreview.srcObject && webcamPreview.videoWidth) webcamCapture.disabled = false;
+});
+
+webcamCapture.addEventListener('click', () => {
+  const { videoWidth: width, videoHeight: height } = webcamPreview;
+  if (!webcamPreview.srcObject || !width || !height) return;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const drawing = canvas.getContext('2d');
+  if (!drawing) return;
+  drawing.drawImage(webcamPreview, 0, 0);
+  const attempt = webcamAttempt;
+  webcamCapture.disabled = true;
+  canvas.toBlob((blob) => {
+    if (attempt !== webcamAttempt) return;
+    if (!blob) {
+      webcamStatus.textContent = 'No se pudo guardar la foto. Volvé a intentar.';
+      webcamCapture.disabled = false;
+      return;
+    }
+    webcamPhoto = new File([blob], 'foto-camara.jpg', { type: 'image/jpeg' });
+    photoPicker.value = '';
+    cameraPicker.value = '';
+    closeWebcam();
+    updatePreview('photo');
+    byId('remove-photo').focus();
+  }, 'image/jpeg', 0.88);
+});
+
+byId('webcam-close').addEventListener('click', () => {
+  closeWebcam();
+  webcamOpen.focus();
+});
+window.addEventListener('pagehide', closeWebcam);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) closeWebcam();
+});
 
 function updatePreview(kind) {
   const file = kind === 'photo' ? selectedPhoto() : byId(kind).files[0];
@@ -359,6 +448,8 @@ async function readPhotoLocation() {
 for (const input of [photoPicker, cameraPicker]) {
   input.addEventListener('change', () => {
     if (input.files.length) {
+      webcamPhoto = undefined;
+      closeWebcam();
       const otherPicker = input === photoPicker ? cameraPicker : photoPicker;
       otherPicker.value = '';
     }
@@ -367,11 +458,12 @@ for (const input of [photoPicker, cameraPicker]) {
   });
 }
 byId('remove-photo').addEventListener('click', () => {
-  const usedCamera = cameraPicker.files.length > 0;
+  const restoreFocus = webcamPhoto ? webcamOpen : cameraPicker.files.length ? cameraPicker : photoPicker;
+  webcamPhoto = undefined;
   photoPicker.value = '';
   cameraPicker.value = '';
   updatePreview('photo');
-  (usedCamera ? cameraPicker : photoPicker).focus();
+  restoreFocus.focus();
 });
 byId('pdf').addEventListener('change', () => updatePreview('pdf'));
 byId('remove-pdf').addEventListener('click', () => {
@@ -516,6 +608,7 @@ function renderStatus({ status, days_elapsed: days, public_update: update }) {
 
 formSubmit('send', 'Enviando…', async (data) => {
   const photo = selectedPhoto();
+  closeWebcam();
   if (photo?.size) {
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(photo.type)) throw new Error('Elegí una foto en JPG, PNG o WebP.');
     const image = await compressPhoto(photo);
@@ -533,6 +626,7 @@ formSubmit('send', 'Enviando…', async (data) => {
   if (contact.length) data.set('contact', contact.join(' · '));
   const { code } = await request('/submissions', data);
   byId('send').reset();
+  webcamPhoto = undefined;
   removePoint();
   updatePreview('photo');
   updatePreview('pdf');

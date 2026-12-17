@@ -10,9 +10,9 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
   <link rel="preload" href="https://fonts.gstatic.com/s/instrumentsans/v4/pxiTypc9vsFDm051Uf6KVwgkfoSxQ0GsQv8ToedPibnr0SZe1Q.woff2" as="font" type="font/woff2" crossorigin referrerpolicy="no-referrer">
   <link rel="preload" href="https://fonts.gstatic.com/s/newsreader/v26/cY9VfjOCX1hbuyalUrK49dLafXjalZCsZBsgBgbNJYQ.woff2" as="font" type="font/woff2" crossorigin referrerpolicy="no-referrer">
-  <link rel="stylesheet" href="participa.css?v=11">
+  <link rel="stylesheet" href="participa.css?v=12">
   <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-  <script defer src="participa.js?v=11"></script>
+  <script defer src="participa.js?v=12"></script>
 </head>
 <body>
   <a class="skip-link" href="#contenido">Ir al contenido</a>
@@ -121,6 +121,15 @@
             <div class="camera-option">
               <input class="file-input" type="file" id="photo-camera" accept="image/*" capture="environment">
               <label for="photo-camera" class="upload"><span class="upload-mark" aria-hidden="true">⊙</span><span>Sacar una foto</span></label>
+            </div>
+            <button id="webcam-open" class="upload webcam-button" type="button" aria-controls="webcam-panel" aria-expanded="false" hidden><span class="upload-mark" aria-hidden="true">⊙</span><span>Sacar una foto</span></button>
+            <div id="webcam-panel" class="webcam-panel" hidden>
+              <video id="webcam-preview" autoplay muted playsinline aria-label="Vista previa de la cámara" hidden></video>
+              <p id="webcam-status" class="hint" role="status"></p>
+              <div class="location-actions">
+                <button id="webcam-capture" class="primary" type="button" disabled>Tomar foto</button>
+                <button id="webcam-close" type="button">Cerrar cámara</button>
+              </div>
             </div>
             <input class="file-input" type="file" id="photo" name="photo" accept="image/jpeg,image/png,image/webp">
             <label for="photo" class="upload"><span class="upload-mark" aria-hidden="true">↑</span><span>Elegir foto<small>JPG, PNG o WebP · hasta 4&nbsp;MB</small></span></label>
