@@ -9,7 +9,6 @@ const hashes = { problem: '#reclamo', idea: '#idea', published: '#mapa', lookup:
 const lastReceiptButton = byId('last-receipt');
 const modeButtons = [...document.querySelectorAll('[data-mode]')];
 const center = [-27.914, -55.754];
-const mapBounds = [[-28.000, -55.845], [-27.810, -55.655]];
 const reference = byId('reference');
 const latitude = byId('latitude');
 const longitude = byId('longitude');
@@ -33,7 +32,7 @@ let privatePage = 0;
 let dashboardRevision = 0;
 let privateProfile;
 let pendingLinkCode;
-let pinMap;
+let pickingPoint = false;
 let pin;
 let publicMap;
 let publicMarkers;
@@ -62,11 +61,7 @@ function clearFeedback() {
 }
 
 function modeFromHash() {
-  return Object.keys(hashes).find((mode) => hashes[mode] === location.hash) ?? 'problem';
-}
-
-function taskMode(mode) {
-  return mode === 'published' ? 'problem' : mode;
+  return Object.keys(hashes).find((mode) => hashes[mode] === location.hash) ?? 'published';
 }
 
 function chooseMode(mode, jumpToPanel = false, fromLocation = false) {
@@ -82,7 +77,10 @@ function chooseMode(mode, jumpToPanel = false, fromLocation = false) {
   clearFeedback();
   clearPrivateThread();
   const privateView = mode === 'private';
-  const panelMode = taskMode(mode);
+  const panelMode = mode;
+  byId('task-panel').hidden = mode === 'published';
+  byId('portal-grid').classList.toggle('panel-open', mode !== 'published' && !privateView);
+  if (mode !== 'published') setPicking(false);
   for (const [key, id] of Object.entries(modes)) {
     byId(id).hidden = key === 'published' ? privateView : key !== panelMode;
   }
@@ -108,14 +106,15 @@ function chooseMode(mode, jumpToPanel = false, fromLocation = false) {
     if (privateToken) showDashboard();
     else openPrivateAccess();
   }
-  if (panelMode === 'problem' && pinMap) requestAnimationFrame(() => pinMap.invalidateSize());
   if (jumpToPanel || focusedPanel) {
     const heading = byId(modes[mode]).querySelector('h2');
     heading.tabIndex = -1;
     heading.focus({ preventScroll: true });
-    if (jumpToPanel) heading.scrollIntoView({
-      block: matchMedia('(max-width: 47.5rem)').matches ? 'start' : 'nearest',
-    });
+    if (jumpToPanel && matchMedia('(max-width: 47.5rem)').matches && !privateView && mode !== 'published') {
+      byId('task-panel').scrollIntoView({ block: 'start' });
+    } else if (jumpToPanel) {
+      heading.scrollIntoView({ block: 'nearest' });
+    }
   }
 }
 
@@ -130,7 +129,7 @@ for (const link of document.querySelectorAll('.wordmark, [data-home]')) {
   link.addEventListener('click', (event) => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    chooseMode('problem');
+    chooseMode('published');
     byId('contenido').focus();
   });
 }
@@ -144,17 +143,36 @@ window.addEventListener('hashchange', () => {
   if (mode !== activeMode) chooseMode(mode, false, true);
 });
 
-function createMap(id, zoom) {
-  if (!window.L) return null;
-  const map = L.map(id, {
-    scrollWheelZoom: false, fadeAnimation: false, maxZoom: 18,
-    ...(id === 'public-map' ? { maxBounds: mapBounds, maxBoundsViscosity: 1, minZoom: 12 } : { minZoom: 6 }),
-  }).setView(center, zoom);
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-    maxZoom: 18,
-  }).addTo(map);
-  return map;
+function setPicking(active) {
+  pickingPoint = active;
+  byId('open-pin').setAttribute('aria-pressed', String(active));
+  byId('public-map').classList.toggle('choosing-point', active);
+  byId('map-center').hidden = !active;
+  byId('map-crosshair').hidden = !active;
+  if (active) {
+    gpsStatus.textContent = 'Tocá un punto, o mové el mapa con las flechas y elegí «Marcar el centro».';
+  } else if (gpsStatus.textContent.startsWith('Tocá un punto')) {
+    gpsStatus.textContent = '';
+  }
+}
+
+function focusMap() {
+  const map = byId('public-map');
+  map.focus({ preventScroll: true });
+  map.scrollIntoView({ block: 'nearest' });
+}
+
+function showDraftPin(point) {
+  if (!publicMap) return;
+  if (!pin) {
+    pin = L.marker(point, {
+      icon: L.divIcon({ className: 'draft-pin', html: '<span aria-hidden="true">+</span>', iconSize: [31, 31], iconAnchor: [15, 15] }),
+      draggable: true, zIndexOffset: 1000, alt: 'Punto de tu borrador', title: 'Punto privado de tu borrador',
+    }).addTo(publicMap);
+    pin.on('dragend', () => choosePoint(pin.getLatLng(), 'Punto ajustado.'));
+  } else {
+    pin.setLatLng(point);
+  }
 }
 
 function choosePoint(point, description) {
@@ -163,46 +181,79 @@ function choosePoint(point, description) {
   longitude.value = point.lng.toFixed(6);
   reference.required = false;
   byId('remove-pin').hidden = false;
+  const draftLocation = byId('draft-location');
+  draftLocation.textContent = 'Punto privado marcado. Podés ajustarlo en el mapa.';
+  draftLocation.hidden = false;
   gpsStatus.textContent = description;
-  if (pinMap) {
-    if (!pin) {
-      pin = L.marker(point, { draggable: true, alt: 'Ubicación del problema', title: 'Ubicación del problema' }).addTo(pinMap);
-      pin.on('dragend', () => choosePoint(pin.getLatLng(), 'Punto ajustado.'));
-    } else {
-      pin.setLatLng(point);
-    }
+  showDraftPin(point);
+}
+
+function keepDraftVisible(point) {
+  if (!publicMap) return;
+  const map = byId('public-map').getBoundingClientRect();
+  const panel = byId('task-panel').getBoundingClientRect();
+  const position = publicMap.latLngToContainerPoint(point);
+  const visibleRight = panel.left > map.left && panel.left < map.right ? panel.left - map.left : map.width;
+  const inset = 22;
+  if (position.x < inset || position.x > visibleRight - inset || position.y < inset || position.y > map.height - inset) {
+    publicMap.panTo(point, { animate: false });
   }
 }
 
-function openPinMap({ focus = true } = {}) {
-  if (!window.L) {
-    gpsStatus.textContent = 'El mapa no está disponible. Podés usar el GPS o escribir una referencia.';
+function draftAt(point, description) {
+  setPicking(false);
+  publicMap?.closePopup();
+  choosePoint(point, description);
+  chooseMode('problem', true);
+  keepDraftVisible(point);
+}
+
+function offerReclamo(point, focus = false) {
+  const content = document.createElement('div');
+  const title = document.createElement('strong');
+  title.textContent = '¿Hay un problema acá?';
+  const action = document.createElement('button');
+  action.type = 'button';
+  action.className = 'primary start-reclamo';
+  action.textContent = 'Hacer un reclamo';
+  action.addEventListener('click', () => draftAt(point, 'Punto elegido en el mapa.'));
+  action.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    publicMap.closePopup();
+    focusMap();
+  });
+  content.append(title, action);
+  L.popup({ className: 'draft-popup', minWidth: 168 }).setLatLng(point).setContent(content).openOn(publicMap);
+  if (focus) action.focus({ preventScroll: true });
+}
+
+function startPicking() {
+  if (!publicMap) {
+    chooseMode('problem', true);
+    gpsStatus.textContent = 'El mapa no está disponible. Escribí una referencia o usá tu ubicación.';
     return;
   }
-  byId('pin-picker').hidden = false;
-  byId('open-pin').setAttribute('aria-expanded', 'true');
-  if (!pinMap) {
-    pinMap = createMap('pin-map', 15);
-    pinMap.on('click', (event) => choosePoint(event.latlng, 'Punto elegido en el mapa.'));
-    if (latitude.value && longitude.value) {
-      const selected = L.latLng(Number(latitude.value), Number(longitude.value));
-      pinMap.panTo(selected);
-      choosePoint(selected, gpsStatus.textContent || 'El pin se puede ajustar.');
-    }
-  }
-  pinMap.invalidateSize();
-  if (focus) byId('pin-map').focus();
+  chooseMode('published');
+  publicMap.closePopup();
+  setPicking(true);
+  focusMap();
 }
 
 byId('open-pin').addEventListener('click', () => {
-  if (byId('pin-picker').hidden) {
-    openPinMap();
+  if (pickingPoint) {
+    setPicking(false);
+    publicMap?.closePopup();
   } else {
-    byId('pin-picker').hidden = true;
-    byId('open-pin').setAttribute('aria-expanded', 'false');
+    startPicking();
   }
 });
-byId('map-center').addEventListener('click', () => choosePoint(pinMap.getCenter(), 'Centro del mapa elegido.'));
+byId('pick-from-form').addEventListener('click', (event) => {
+  event.preventDefault();
+  startPicking();
+});
+byId('close-panel').addEventListener('click', () => chooseMode('published', true));
+byId('map-center').addEventListener('click', () => offerReclamo(publicMap.getCenter(), true));
 
 byId('gps').addEventListener('click', () => {
   if (!navigator.geolocation) {
@@ -215,27 +266,28 @@ byId('gps').addEventListener('click', () => {
   gpsStatus.textContent = 'Buscando ubicación…';
   navigator.geolocation.getCurrentPosition(({ coords }) => {
     gps.disabled = false;
-    if (revision !== selectionRevision) return;
-    choosePoint({ lat: coords.latitude, lng: coords.longitude }, 'Ubicación GPS agregada. Podés ajustar el pin en el mapa.');
-    pinMap?.panTo([coords.latitude, coords.longitude]);
+    if (revision !== selectionRevision || activeMode === 'private') return;
+    draftAt({ lat: coords.latitude, lng: coords.longitude }, 'Ubicación GPS agregada.');
   }, () => {
     gps.disabled = false;
-    if (revision === selectionRevision) gpsStatus.textContent = 'No pudimos obtener el GPS. Elegí el punto o anotá una referencia.';
+    if (revision === selectionRevision) gpsStatus.textContent = 'No pudimos obtener el GPS. Elegí el punto o escribí una referencia.';
   }, { timeout: 10000 });
 });
 
-function removePoint() {
+function removePoint(restoreFocus = false) {
   selectionRevision++;
   reference.required = true;
   latitude.value = '';
   longitude.value = '';
   gpsStatus.textContent = '';
+  byId('draft-location').hidden = true;
   byId('remove-pin').hidden = true;
   pin?.remove();
   pin = undefined;
+  if (restoreFocus) byId('open-pin').focus();
 }
 
-byId('remove-pin').addEventListener('click', removePoint);
+byId('remove-pin').addEventListener('click', () => removePoint(true));
 
 const previewUrls = {};
 function updatePreview(kind) {
@@ -292,10 +344,7 @@ async function readPhotoLocation() {
     if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return;
 
     choosePoint({ lat, lng }, 'Ubicación tomada de la foto.');
-    if (window.L) {
-      openPinMap({ focus: false });
-      pinMap.panTo([lat, lng]);
-    }
+    keepDraftVisible([lat, lng]);
   } catch {
     // An unavailable reader or a file without supported metadata leaves the normal controls available.
   }
@@ -413,13 +462,13 @@ function focusResult() {
 function saveReceipt(text, code, mode) {
   lastReceipt = { text, code, mode };
   lastReceiptButton.hidden = false;
-  if (taskMode(activeMode) === mode) showReceipt();
+  if (activeMode === mode) showReceipt();
 }
 
 function showReceipt() {
   clearFeedback();
   const { text, code, mode } = lastReceipt;
-  if (taskMode(activeMode) === mode) byId(modes[mode]).hidden = true;
+  if (activeMode === mode) byId(modes[mode]).hidden = true;
   newReceipt.textContent = mode === 'problem' ? 'Hacer otro reclamo' : 'Proponer otra idea';
   newReceipt.hidden = false;
   byId('message').textContent = text;
@@ -797,8 +846,32 @@ function showPublicMap() {
   }
   byId('public-map').hidden = false;
   if (!publicMap) {
-    publicMap = createMap('public-map', 14);
+    publicMap = L.map('public-map', {
+      scrollWheelZoom: false, fadeAnimation: false, maxZoom: 18, minZoom: 12,
+    }).setView(center, matchMedia('(max-width: 47.5rem)').matches ? 13 : 14);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+      maxZoom: 18,
+    }).addTo(publicMap);
     publicMarkers = L.layerGroup().addTo(publicMap);
+    publicMap.on('contextmenu', (event) => {
+      if (activeMode !== 'published') chooseMode('published');
+      offerReclamo(event.latlng, true);
+    });
+    publicMap.on('click', (event) => {
+      if (pickingPoint) offerReclamo(event.latlng);
+    });
+    byId('public-map').addEventListener('keydown', (event) => {
+      if (!pickingPoint || event.target !== byId('public-map')) return;
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        offerReclamo(publicMap.getCenter(), true);
+      }
+      if (event.key === 'Escape') {
+        setPicking(false);
+        byId('open-pin').focus();
+      }
+    });
   }
   requestAnimationFrame(() => publicMap.invalidateSize());
 }
@@ -840,17 +913,21 @@ function addPublishedEntry(entry) {
     mapAreas.set(key, area);
   }
   const summaryRow = document.createElement('li');
-  summaryRow.textContent = entry.title + ' · ' + entry.status;
+  const popupTitle = document.createElement('strong');
+  popupTitle.textContent = entry.title;
+  const popupDetail = document.createElement('p');
+  popupDetail.textContent = entry.status + ' · ' + entry.summary;
+  summaryRow.append(popupTitle, popupDetail);
   area.items.append(summaryRow);
   const focus = document.createElement('button');
   focus.type = 'button';
   focus.className = 'locate-public';
-  focus.textContent = 'Ver zona en el mapa';
+  focus.textContent = 'Ver ficha en el mapa';
   focus.addEventListener('click', () => {
-    publicMap.panTo(area.marker.getLatLng());
+    if (!byId('task-panel').hidden) chooseMode('published');
+    publicMap.panTo(area.marker.getLatLng(), { animate: false });
     area.marker.openPopup();
-    byId('public-map').scrollIntoView({ block: 'nearest' });
-    byId('public-map').focus();
+    focusMap();
   });
   item.append(focus);
 }
