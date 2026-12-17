@@ -2,96 +2,251 @@
 
 const api = ['localhost', '127.0.0.1'].includes(location.hostname)
   ? 'http://127.0.0.1:8187/api/citizen-intake'
-  : 'https://gestion.lafragata.net/api/citizen-intake';
-
+  : (location.hostname === 'apostoles.ar' ? 'https://gestion.lafragata.net/api/citizen-intake' : '/api/citizen-intake');
 const byId = (id) => document.getElementById(id);
-const send = byId('send');
-const lookup = byId('lookup');
+const modes = { problem: 'send', published: 'published', lookup: 'lookup', idea: 'idea-send', private: 'private' };
 const modeButtons = [...document.querySelectorAll('[data-mode]')];
-const result = byId('result');
-const message = byId('message');
-const publicUpdate = byId('public-update');
-const error = byId('error');
-const receipt = byId('receipt');
-const checkReceipt = byId('check-receipt');
-const gps = byId('gps');
-const gpsStatus = byId('gps-status');
-const removeGps = byId('remove-gps');
+const center = [-27.914, -55.754];
+const mapBounds = [[-28.000, -55.845], [-27.810, -55.655]];
 const reference = byId('reference');
 const latitude = byId('latitude');
 const longitude = byId('longitude');
-const manualPoint = byId('manual-point');
+const gpsStatus = byId('gps-status');
+const result = byId('result');
+const error = byId('error');
+const receipt = byId('receipt');
+const receiptButton = byId('check-receipt');
+const privateThread = byId('private-thread');
+const publicUpdate = byId('public-update');
+const publicUpdateText = byId('public-update-text');
+let receiptData;
+let privateToken;
+let otpChallenge;
+let requestId;
+let privatePage = 0;
+let dashboardRevision = 0;
+let privateProfile;
+let pendingLinkCode;
+let pinMap;
+let pin;
+let publicMap;
+let publicMarkers;
+const mapAreas = new Map();
+let pageNumber = 0;
+let selectionRevision = 0;
+let photoReader;
+let loadingPublic = false;
+let publicFilter = '';
+let publicRevision = 0;
+const mapFilters = [...document.querySelectorAll('[data-map-status]')];
 
 function clearFeedback() {
   result.hidden = true;
   error.hidden = true;
   error.textContent = '';
-  if (publicUpdate) {
-    publicUpdate.hidden = true;
-    byId('public-update-text').textContent = '';
-  }
+  publicUpdate.hidden = true;
+  publicUpdateText.textContent = '';
+  receipt.hidden = true;
+  receipt.textContent = '';
+  receiptButton.hidden = true;
+  byId('link-receipt').hidden = true;
 }
 
-function chooseMode(mode) {
+function chooseMode(mode, jumpToPanel = false) {
   clearFeedback();
-  const problem = mode === 'problem';
-  const consult = mode === 'lookup';
-  send.hidden = consult;
-  lookup.hidden = !consult;
+  receiptData = undefined;
+  clearPrivateThread();
+  const showMap = ['problem', 'idea', 'published'].includes(mode);
+  for (const id of Object.values(modes)) {
+    byId(id).hidden = id === 'published' ? !showMap : id !== modes[mode];
+  }
+  byId('portal-grid').classList.toggle('single', !showMap);
+  byId('portal-grid').classList.toggle('map-only', mode === 'published');
+  byId('page-title').textContent = ({ private: 'Mis pedidos', lookup: 'Consultar un envío' })[mode] || 'Reclamos de Apóstoles';
+  byId('page-description').textContent = ({
+    private: 'Consultá tus reclamos e ideas y conversá con Gestión.',
+    lookup: 'Usá el código que recibiste al enviar un reclamo o una idea.',
+  })[mode] || 'Ubicá un problema, contanos qué pasó y seguí su estado.';
   modeButtons.forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.mode === mode)));
-  if (consult) return;
-
-  send.elements.type.value = mode;
-  byId('send-title').textContent = problem ? 'Reportar un problema' : 'Proponer una idea';
-  for (const [id, visible] of [['category-fields', problem], ['location-fields', problem], ['idea-fields', !problem]]) {
-    byId(id).disabled = !visible;
-    byId(id).hidden = !visible;
+  if (showMap) {
+    if (mode === 'published' && jumpToPanel) reloadPublished('');
+    else if (pageNumber === 0) loadPublished();
+    requestAnimationFrame(() => publicMap?.invalidateSize());
+  }
+  if (mode === 'idea') {
+    byId('idea-follow-up').textContent = privateToken
+      ? 'Como ingresaste a Mis pedidos, esta idea quedará vinculada a tu celular verificado.'
+      : 'Podés enviarla sin cuenta. Si la vinculás a un celular verificado, podés conversar con Gestión.';
+  }
+  if (mode === 'private') {
+    if (privateToken) showDashboard();
+    else openPrivateAccess();
+  }
+  if (jumpToPanel && showMap) {
+    byId(modes[mode]).scrollIntoView({ block: 'start' });
+    if (mode === 'problem' && pinMap) requestAnimationFrame(() => pinMap.invalidateSize());
   }
 }
 
-modeButtons.forEach((button) => button.addEventListener('click', () => chooseMode(button.dataset.mode)));
+modeButtons.forEach((button) => button.addEventListener('click', () => chooseMode(button.dataset.mode, true)));
 
-function syncCoordinates() {
-  reference.required = !(latitude.value && longitude.value);
-  latitude.required = Boolean(longitude.value);
-  longitude.required = Boolean(latitude.value);
-  removeGps.hidden = !(latitude.value || longitude.value);
+function createMap(id, zoom) {
+  if (!window.L) return null;
+  const map = L.map(id, {
+    scrollWheelZoom: false, maxZoom: 18,
+    ...(id === 'public-map' ? { maxBounds: mapBounds, maxBoundsViscosity: 1, minZoom: 12 } : { minZoom: 6 }),
+  }).setView(center, zoom);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+    maxZoom: 18,
+  }).addTo(map);
+  return map;
 }
 
-for (const field of [latitude, longitude]) {
-  field.addEventListener('input', () => {
-    gpsStatus.textContent = '';
-    syncCoordinates();
-  });
-  field.addEventListener('invalid', () => { manualPoint.open = true; });
+function choosePoint(point, description) {
+  selectionRevision++;
+  latitude.value = point.lat.toFixed(6);
+  longitude.value = point.lng.toFixed(6);
+  reference.required = false;
+  byId('remove-pin').hidden = false;
+  gpsStatus.textContent = description;
+  if (pinMap) {
+    if (!pin) {
+      pin = L.marker(point, { draggable: true, alt: 'Ubicación del problema', title: 'Ubicación del problema' }).addTo(pinMap);
+      pin.on('dragend', () => choosePoint(pin.getLatLng(), 'Punto ajustado.'));
+    } else {
+      pin.setLatLng(point);
+    }
+  }
 }
 
-gps.addEventListener('click', () => {
-  if (!navigator.geolocation) {
-    gpsStatus.textContent = 'Usá una referencia escrita o ingresá las coordenadas.';
+function openPinMap({ focus = true } = {}) {
+  if (!window.L) {
+    gpsStatus.textContent = 'El mapa no está disponible. Podés usar el GPS o escribir una referencia.';
     return;
   }
+  byId('pin-picker').hidden = false;
+  if (!pinMap) {
+    pinMap = createMap('pin-map', 15);
+    pinMap.on('click', (event) => choosePoint(event.latlng, 'Punto elegido en el mapa.'));
+    if (latitude.value && longitude.value) {
+      const selected = L.latLng(Number(latitude.value), Number(longitude.value));
+      pinMap.panTo(selected);
+      choosePoint(selected, gpsStatus.textContent || 'El pin se puede ajustar.');
+    }
+  }
+  pinMap.invalidateSize();
+  if (focus) byId('pin-map').focus();
+}
 
+byId('open-pin').addEventListener('click', () => openPinMap());
+byId('map-center').addEventListener('click', () => choosePoint(pinMap.getCenter(), 'Centro del mapa elegido.'));
+
+byId('gps').addEventListener('click', () => {
+  if (!navigator.geolocation) {
+    gpsStatus.textContent = 'Podés elegir un punto o escribir una referencia.';
+    return;
+  }
+  const gps = byId('gps');
+  const revision = selectionRevision;
   gps.disabled = true;
   gpsStatus.textContent = 'Buscando ubicación…';
   navigator.geolocation.getCurrentPosition(({ coords }) => {
-    latitude.value = coords.latitude.toFixed(6);
-    longitude.value = coords.longitude.toFixed(6);
-    syncCoordinates();
-    gpsStatus.textContent = 'Ubicación GPS agregada.';
     gps.disabled = false;
+    if (revision !== selectionRevision) return;
+    choosePoint({ lat: coords.latitude, lng: coords.longitude }, 'Ubicación GPS agregada. Podés ajustar el pin en el mapa.');
+    pinMap?.panTo([coords.latitude, coords.longitude]);
   }, () => {
-    gpsStatus.textContent = 'No pudimos obtener el GPS. Podés usar una referencia escrita.';
     gps.disabled = false;
+    if (revision === selectionRevision) gpsStatus.textContent = 'No pudimos obtener el GPS. Elegí el punto o anotá una referencia.';
   }, { timeout: 10000 });
 });
 
-removeGps.addEventListener('click', () => {
+function removePoint() {
+  selectionRevision++;
+  reference.required = true;
   latitude.value = '';
   longitude.value = '';
-  gpsStatus.textContent = 'Coordenadas quitadas.';
-  syncCoordinates();
-});
+  gpsStatus.textContent = '';
+  byId('remove-pin').hidden = true;
+  pin?.remove();
+  pin = undefined;
+}
+
+byId('remove-pin').addEventListener('click', removePoint);
+
+const previewUrls = {};
+function updatePreview(kind) {
+  const input = byId(kind);
+  const file = input.files[0];
+  if (previewUrls[kind]) {
+    URL.revokeObjectURL(previewUrls[kind]);
+    delete previewUrls[kind];
+  }
+  const image = kind === 'photo';
+  const node = byId(image ? 'photo-image' : 'pdf-frame');
+  node.removeAttribute('src');
+  if (!image) byId('pdf-open').removeAttribute('href');
+  byId(kind + '-preview').hidden = !file;
+  if (!file) return;
+  byId(kind + '-name').textContent = file.name + ' · ' + (file.size / (1024 * 1024)).toFixed(1) + ' MB';
+  if (image && ['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+    node.src = previewUrls[kind] = URL.createObjectURL(file);
+  }
+  if (!image && file.type === 'application/pdf') {
+    previewUrls[kind] = URL.createObjectURL(file);
+    node.src = previewUrls[kind];
+    byId('pdf-open').href = previewUrls[kind];
+  }
+}
+function loadPhotoReader() {
+  photoReader ??= new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = 'https://unpkg.com/exifr@7.1.3/dist/mini.umd.js';
+    script.integrity = 'sha384-0QOBhT/qrOU2h/qiOsOuWYxmcKh4WYgAA8tPdAnwn6TN9aMCqcyveMZOjmBRyoYX';
+    script.crossOrigin = 'anonymous';
+    script.onload = () => resolve(window.exifr);
+    script.onerror = reject;
+    document.head.append(script);
+  });
+  return photoReader;
+}
+
+async function readPhotoLocation() {
+  const file = byId('photo').files[0];
+  if (!file || !['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) return;
+
+  const revision = selectionRevision;
+  if (latitude.value || reference.value.trim() || byId('gps').disabled) return;
+  try {
+    const exif = await loadPhotoReader();
+    const point = await exif.gps(file);
+    if (!point || revision !== selectionRevision || byId('photo').files[0] !== file || reference.value.trim() || byId('gps').disabled) return;
+    const lat = point.latitude;
+    const lng = point.longitude;
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return;
+
+    choosePoint({ lat, lng }, 'Ubicación tomada de la foto.');
+    if (window.L) {
+      openPinMap({ focus: false });
+      pinMap.panTo([lat, lng]);
+    }
+  } catch {
+    // An unavailable reader or a file without supported metadata leaves the normal controls available.
+  }
+}
+
+for (const kind of ['photo', 'pdf']) {
+  byId(kind).addEventListener('change', () => {
+    updatePreview(kind);
+    if (kind === 'photo') readPhotoLocation();
+  });
+  byId('remove-' + kind).addEventListener('click', () => {
+    byId(kind).value = '';
+    updatePreview(kind);
+    byId(kind).focus();
+  });
+}
 
 async function compressPhoto(photo) {
   if (photo.size > 20 * 1024 * 1024) throw new Error('Elegí una foto de hasta 20 MB para reducirla.');
@@ -107,7 +262,7 @@ async function compressPhoto(photo) {
     context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
     bitmap.close();
     const compressed = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.82));
-    if (compressed && (scale < 1 || compressed.size < photo.size)) {
+    if (compressed && compressed.size <= 4 * 1024 * 1024) {
       return new File([compressed], 'foto.jpg', { type: 'image/jpeg' });
     }
   } catch {
@@ -116,66 +271,100 @@ async function compressPhoto(photo) {
   return photo;
 }
 
-async function post(path, body) {
+async function request(path, body, authenticated = false) {
   let response;
   try {
     response = await fetch(api + path, {
-      method: 'POST', body, credentials: 'omit',
-      headers: { Accept: 'application/json' },
+      method: body ? 'POST' : 'GET', body, credentials: 'same-origin',
+      headers: { Accept: 'application/json', ...(authenticated ? { Authorization: 'Bearer ' + privateToken } : {}) },
     });
   } catch {
-    throw new Error(path === '/lookup' ? 'No hay conexión con Gestión. Volvé a intentar.'
-      : 'No pudimos confirmar la recepción. Si el envío se completó, podría haber quedado registrado.');
+    throw new Error('No hay conexión con Gestión. Volvé a intentar.');
   }
-
-  if (response.status === 404 && path === '/lookup') throw new Error('No encontramos ese código. Revisalo e intentá de nuevo.');
-  if (response.status === 429) throw new Error('Hubo varios intentos seguidos. Esperá unos minutos y volvé a intentar.');
-  if (response.status === 413) throw new Error('Los adjuntos superan el tamaño admitido.');
+  if (response.status === 204) return;
+  if (response.status === 401 && authenticated) {
+    localLogout();
+    throw new Error('La sesión terminó. Pedí un código nuevo para volver a entrar.');
+  }
+  const errors = {
+    403: 'Este acceso no está disponible desde esta página.',
+    404: path === '/lookup' ? 'No encontramos ese código. Revisalo e intentá de nuevo.'
+      : 'No encontramos el pedido o el código indicado.',
+    413: 'Los adjuntos superan el tamaño admitido.',
+    429: 'Hubo varios intentos seguidos. Esperá unos minutos y volvé a intentar.',
+    409: 'Completá tu perfil antes de enviar una idea.',
+    503: path === '/private/start' ? 'El acceso por WhatsApp no está disponible en este momento.'
+      : 'Gestión no está disponible en este momento.',
+  };
   if (response.status === 422) {
-    const { errors = {} } = await response.json();
+    const payload = await response.json();
     const fields = {
-      photo: 'Elegí una foto válida en JPG, PNG o WebP de hasta 4 MB.',
+      photo: 'Elegí una foto en JPG, PNG o WebP de hasta 4 MB.',
       pdf: 'Elegí un PDF válido de hasta 5 MB.',
-      latitude: 'Revisá las dos coordenadas.',
-      longitude: 'Revisá las dos coordenadas.',
-      reference: 'Escribí una referencia o agregá las dos coordenadas.',
-      code: 'El código debe tener 32 caracteres (números y letras de A a F).',
+      reference: 'Escribí una referencia o agregá un punto.',
+      phone: 'Indicá el celular con los diez dígitos nacionales, incluido el código de área.',
+      code: 'Revisá los 32 caracteres del código.',
+      otp: 'El código temporal es incorrecto, venció o ya fue usado.',
     };
-    throw new Error(fields[Object.keys(errors)[0]] || 'Revisá los datos del formulario y volvé a intentar.');
+    throw new Error(fields[Object.keys(payload.errors ?? {})[0]] || 'Revisá los datos e intentá de nuevo.');
   }
-  if (!response.ok) throw new Error('Gestión no está disponible en este momento. Volvé a intentar más tarde.');
+  if (!response.ok) throw new Error(errors[response.status] || 'No pudimos completar la solicitud. Volvé a intentar.');
   return response.json();
 }
 
-function handle(form, pending, submit) {
+function formSubmit(id, label, handler) {
+  const form = byId(id);
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    const button = form.querySelector('button[type="submit"]');
+    const button = form.querySelector('[type="submit"]');
     if (button.disabled) return;
-    const label = button.textContent;
-    const options = [...modeButtons, button];
-    button.textContent = pending;
-    options.forEach((control) => { control.disabled = true; });
-    clearFeedback();
+    const original = [...button.childNodes];
+    const controls = [...modeButtons, button, byId('close-private'), byId('logout')];
+    controls.forEach((control) => { control.disabled = true; });
+    button.textContent = label;
+    if (id === 'idea-message') {
+      error.hidden = true;
+    } else {
+      clearFeedback();
+    }
     try {
-      await submit(new FormData(form));
-      result.hidden = false;
+      await handler(new FormData(form));
     } catch (failure) {
       error.hidden = false;
       error.textContent = failure.message;
+      error.focus();
     } finally {
-      options.forEach((control) => { control.disabled = false; });
-      button.textContent = label;
+      controls.forEach((control) => { control.disabled = false; });
+      button.replaceChildren(...original);
     }
   });
 }
 
-handle(send, 'Enviando…', async (data) => {
+function showReceipt(text, code) {
+  receiptData = code;
+  byId('message').textContent = text;
+  receipt.textContent = code;
+  receipt.hidden = false;
+  receiptButton.textContent = 'Consultar con este código';
+  receiptButton.hidden = false;
+  byId('link-receipt').hidden = false;
+  result.hidden = false;
+  result.scrollIntoView({ block: 'nearest' });
+}
+
+function renderStatus({ status, days_elapsed: days, public_update: update }) {
+  byId('message').textContent = status + ' · ' + days + (days === 1 ? ' día transcurrido' : ' días transcurridos');
+  if (update) {
+    publicUpdateText.textContent = update;
+    publicUpdate.hidden = false;
+  }
+  result.hidden = false;
+}
+
+formSubmit('send', 'Enviando…', async (data) => {
   const photo = data.get('photo');
   if (photo.size) {
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(photo.type)) {
-      throw new Error('Elegí una foto en JPG, PNG o WebP.');
-    }
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(photo.type)) throw new Error('Elegí una foto en JPG, PNG o WebP.');
     const image = await compressPhoto(photo);
     if (image.size > 4 * 1024 * 1024) throw new Error('La foto reducida supera los 4 MB. Elegí una más liviana.');
     data.set('photo', image);
@@ -186,36 +375,431 @@ handle(send, 'Enviando…', async (data) => {
   if (pdf.size > 5 * 1024 * 1024) throw new Error('El PDF supera los 5 MB.');
   if (!pdf.size) data.delete('pdf');
 
-  const { code } = await post('/submissions', data);
-  const mode = send.elements.type.value;
-  send.reset();
-  chooseMode(mode);
-  syncCoordinates();
-  manualPoint.open = false;
-  gpsStatus.textContent = '';
-  message.textContent = 'Recibimos tu envío. Guardá este código para consultar el estado.';
-  receipt.textContent = code;
-  receipt.hidden = false;
-  checkReceipt.hidden = false;
+  const contact = ['contact_phone', 'contact_email'].map((field) => data.get(field).trim()).filter(Boolean);
+  for (const field of ['contact_phone', 'contact_email']) data.delete(field);
+  if (contact.length) data.set('contact', contact.join(' · '));
+  const { code } = await request('/submissions', data);
+  byId('send').reset();
+  removePoint();
+  updatePreview('photo');
+  updatePreview('pdf');
+  showReceipt('Recibimos tu reclamo. Guardá este código de seguimiento.', code);
 });
 
-handle(lookup, 'Consultando…', async (data) => {
+formSubmit('lookup', 'Consultando…', async (data) => {
   data.set('code', data.get('code').trim());
-  const { status, days_elapsed: days, public_update: update } = await post('/lookup', data);
-  if (publicUpdate && update) {
-    byId('public-update-text').textContent = update;
-    publicUpdate.hidden = false;
+  renderStatus(await request('/lookup', data));
+});
+
+function renderThread(messages) {
+  const list = byId('thread-messages');
+  list.replaceChildren();
+  if (!messages.length) {
+    const empty = document.createElement('li');
+    empty.textContent = 'Todavía no hay mensajes.';
+    list.append(empty);
   }
-  message.textContent = status + ' · ' + days + (days === 1 ? ' día transcurrido' : ' días transcurridos');
-  receipt.hidden = true;
-  checkReceipt.hidden = true;
+  for (const entry of messages) {
+    const item = document.createElement('li');
+    const label = document.createElement('small');
+    const body = document.createElement('p');
+    const staff = entry.from === 'team';
+    item.classList.toggle('from-team', staff);
+    label.textContent = (staff ? 'Gestión' : 'Vos') + ' · ' + entry.date;
+    body.textContent = entry.body;
+    item.append(label, body);
+    list.append(item);
+  }
+  privateThread.hidden = false;
+}
+
+function clearPrivateThread() {
+  requestId = undefined;
+  privateThread.hidden = true;
+  byId('thread-messages').replaceChildren();
+  byId('request-history').replaceChildren();
+  for (const id of ['thread-title', 'request-date', 'request-status', 'request-description', 'request-update', 'request-review']) {
+    byId(id).textContent = '';
+  }
+  byId('idea-message').reset();
+}
+
+async function openPrivateAccess() {
+  if (otpChallenge) {
+    privatePanel('otp-verify');
+    return;
+  }
+  privatePanel('access-unavailable');
+  const status = byId('access-status');
+  const alternative = byId('lookup-instead');
+  status.textContent = 'Comprobando el acceso…';
+  alternative.hidden = true;
+  try {
+    const { available } = await request('/private/availability');
+    if (byId('private').hidden || privateToken) return;
+    if (available) {
+      privatePanel('otp-start');
+      return;
+    }
+    status.textContent = 'Mis pedidos no está disponible por ahora. Podés consultar un envío con el código que recibiste.';
+  } catch {
+    if (byId('private').hidden || privateToken) return;
+    status.textContent = 'No pudimos habilitar el ingreso. Podés intentar de nuevo o consultar un envío por código.';
+  }
+  alternative.hidden = false;
+}
+
+byId('lookup-instead').addEventListener('click', () => chooseMode('lookup'));
+
+function privatePanel(id) {
+  for (const name of ['access-unavailable', 'otp-start', 'otp-verify', 'dashboard', 'profile-form']) {
+    byId(name).hidden = name !== id;
+  }
+  byId('logout').hidden = !privateToken;
+}
+
+function localLogout() {
+  privateToken = undefined;
+  privateProfile = undefined;
+  otpChallenge = undefined;
+  clearPrivateThread();
+  byId('private-list').replaceChildren();
+  pendingLinkCode = undefined;
+  byId('profile-form').reset();
+  byId('otp-verify').reset();
+  chooseMode('private');
+}
+
+async function startOtp(data) {
+  const payload = await request('/private/start', data);
+  otpChallenge = payload.challenge;
+  byId('otp').value = '';
+  byId('otp-hint').textContent = payload.demo_code
+    ? 'Prueba local. Código de demostración: ' + payload.demo_code + '.'
+    : 'Revisá WhatsApp. El código vence en cinco minutos.';
+  privatePanel('otp-verify');
+  byId('otp').focus();
+}
+
+formSubmit('otp-start', 'Solicitando…', startOtp);
+byId('otp-resend').addEventListener('click', async () => {
+  const button = byId('otp-resend');
+  button.disabled = true;
+  error.hidden = true;
+  try {
+    await startOtp(new FormData(byId('otp-start')));
+  } catch (failure) {
+    error.hidden = false;
+    error.textContent = failure.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+byId('otp-edit').addEventListener('click', () => {
+  otpChallenge = undefined;
+  byId('otp-hint').textContent = '';
+  byId('otp-verify').reset();
+  privatePanel('otp-start');
+  byId('private-phone').focus();
 });
 
-checkReceipt.addEventListener('click', () => {
+formSubmit('otp-verify', 'Verificando…', async (data) => {
+  data.set('challenge', otpChallenge);
+  const payload = await request('/private/verify', data);
+  privateToken = payload.token;
+  privateProfile = payload.profile;
+  otpChallenge = undefined;
+  byId('otp-hint').textContent = '';
+  byId('otp-verify').reset();
+  await showDashboard();
+});
+
+function openProfile() {
+  const form = byId('profile-form');
+  for (const name of ['first_name', 'last_name', 'neighborhood', 'address']) {
+    form.elements.namedItem(name).value = privateProfile?.[name] || '';
+  }
+  privatePanel('profile-form');
+}
+
+byId('new-idea').addEventListener('click', () => chooseMode('idea'));
+byId('edit-profile').addEventListener('click', openProfile);
+
+formSubmit('profile-form', 'Guardando…', async (data) => {
+  const payload = await request('/private/profile', data, true);
+  privateProfile = payload.profile;
+  await showDashboard();
+});
+
+formSubmit('idea-send', 'Enviando…', async (data) => {
+  const authenticated = Boolean(privateToken);
+  const payload = await request(authenticated ? '/ideas' : '/submissions', data, authenticated);
+  byId('idea-send').reset();
+  if (!authenticated) {
+    showReceipt('Recibimos tu propuesta. Guardá el código para consultarla o vincularla.', payload.code);
+    return;
+  }
+  chooseMode('private');
+  byId('message').textContent = 'Recibimos tu propuesta. Podés seguirla en Mis pedidos.';
+  result.hidden = false;
+});
+
+formSubmit('link-request', 'Vinculando…', async (data) => {
+  data.set('code', data.get('code').trim());
+  await request('/private/link', data, true);
+  byId('link-request').reset();
+  await showDashboard();
+  byId('message').textContent = 'El envío quedó vinculado a tu cuenta.';
+  result.hidden = false;
+});
+
+async function showDashboard(append = false) {
+  if (!privateToken) return;
+  const currentToken = privateToken;
+  const revision = ++dashboardRevision;
+  privatePanel('dashboard');
+  if (pendingLinkCode) {
+    byId('link-code').value = pendingLinkCode;
+    pendingLinkCode = undefined;
+  }
+  const state = byId('dashboard-status');
+  const list = byId('private-list');
+  const more = byId('more-private');
+  if (!append) {
+    privatePage = 0;
+    list.replaceChildren();
+  }
+  more.disabled = true;
+  state.textContent = 'Cargando pedidos…';
+  try {
+    const payload = await request('/private/dashboard?page=' + (privatePage + 1), undefined, true);
+    if (privateToken !== currentToken || revision !== dashboardRevision) return;
+    privateProfile = payload.profile;
+    privatePage++;
+    for (const entry of payload.requests) {
+      const item = document.createElement('li');
+      const title = document.createElement('h3');
+      const status = document.createElement('p');
+      const button = document.createElement('button');
+      title.textContent = entry.title;
+      status.textContent = entry.status + ' · ' + entry.days_elapsed + (entry.days_elapsed === 1 ? ' día' : ' días');
+      button.type = 'button';
+      button.textContent = 'Ver estado y conversación';
+      button.addEventListener('click', () => openRequest(entry.id, button));
+      item.append(title, status, button);
+      list.append(item);
+    }
+    more.hidden = !payload.has_more;
+    state.textContent = list.children.length ? '' : 'Todavía no hay ideas ni reclamos vinculados.';
+  } catch (failure) {
+    state.textContent = failure.message;
+    error.hidden = false;
+    error.textContent = failure.message;
+  } finally {
+    more.disabled = false;
+  }
+}
+
+function renderRequest(record) {
+  const date = new Intl.DateTimeFormat('es-AR', { dateStyle: 'medium', timeZone: 'America/Argentina/Cordoba' });
+  const instant = new Intl.DateTimeFormat('es-AR', {
+    dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Argentina/Cordoba',
+  });
+  byId('thread-title').textContent = record.title;
+  byId('request-status').textContent = record.status;
+  byId('request-date').textContent = date.format(new Date(record.received_at));
+  byId('request-description').textContent = record.description;
+  byId('request-next').hidden = !record.public_update && !record.review_on;
+  byId('request-update').textContent = record.public_update || '';
+  byId('request-review').textContent = record.review_on
+    ? 'Revisión prevista para el ' + date.format(new Date(record.review_on + 'T12:00:00-03:00'))
+    : '';
+
+  const history = byId('request-history');
+  history.replaceChildren();
+  for (const entry of record.history) {
+    const item = document.createElement('li');
+    const label = document.createElement('strong');
+    const time = document.createElement('time');
+    label.textContent = entry.status;
+    time.dateTime = entry.at;
+    time.textContent = instant.format(new Date(entry.at));
+    item.append(label, time);
+    history.append(item);
+  }
+  renderThread(record.conversation);
+}
+
+async function openRequest(id, button) {
+  const currentToken = privateToken;
+  button.disabled = true;
+  clearFeedback();
+  clearPrivateThread();
+  requestId = id;
+  try {
+    const record = await request('/private/requests/' + id, undefined, true);
+    if (currentToken !== privateToken || requestId !== id || byId('private').hidden) return;
+    privatePanel(null);
+    renderRequest(record);
+    byId('close-private').focus();
+  } catch (failure) {
+    error.hidden = false;
+    error.textContent = failure.message;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+byId('more-private').addEventListener('click', () => showDashboard(true));
+byId('close-private').addEventListener('click', () => chooseMode('private'));
+byId('logout').addEventListener('click', async () => {
+  if (!privateToken) return;
+  const button = byId('logout');
+  button.disabled = true;
+  try {
+    await request('/private/logout', new FormData(), true);
+  } catch (failure) {
+    localLogout();
+    error.textContent = failure.message;
+    error.hidden = false;
+    return;
+  } finally {
+    button.disabled = false;
+  }
+  localLogout();
+});
+
+formSubmit('idea-message', 'Enviando…', async (data) => {
+  if (!requestId) return;
+  const payload = await request('/private/requests/' + requestId + '/messages', data, true);
+  byId('idea-message').reset();
+  renderThread(payload.conversation);
+});
+
+receiptButton.addEventListener('click', () => {
+  const code = receiptData;
   chooseMode('lookup');
-  byId('code').value = receipt.textContent;
-  lookup.requestSubmit();
-  byId('code').focus();
+  byId('code').value = code;
+  byId('lookup').requestSubmit();
+});
+byId('link-receipt').addEventListener('click', () => {
+  pendingLinkCode = receiptData;
+  chooseMode('private');
 });
 
+function addPublishedEntry(entry) {
+  const list = byId('public-list');
+  const item = document.createElement('li');
+  const head = document.createElement('div');
+  const title = document.createElement('h3');
+  const status = document.createElement('p');
+  const summary = document.createElement('p');
+  const details = document.createElement('p');
+  const tone = entry.status_key === 'received' ? 'received' : entry.status_key === 'resolved' ? 'resolved' : 'reviewing';
+  title.textContent = entry.title;
+  head.className = 'public-entry-head';
+  status.className = 'status-line ' + tone;
+  status.textContent = entry.status;
+  summary.textContent = entry.summary;
+  details.className = 'hint';
+  details.textContent = [entry.area?.label, new Date(entry.published_on + 'T12:00:00').toLocaleDateString('es-AR')].filter(Boolean).join(' · ');
+  head.append(title, status);
+  item.append(head, summary, details);
+  list.append(item);
+
+  if (!entry.area || !window.L) return;
+  byId('public-map').hidden = false;
+  byId('map-legend').hidden = false;
+  if (!publicMap) {
+    publicMap = createMap('public-map', 14);
+    publicMarkers = L.layerGroup().addTo(publicMap);
+  }
+  const key = entry.area.label;
+  let area = mapAreas.get(key);
+  if (!area) {
+    const popup = document.createElement('div');
+    const heading = document.createElement('strong');
+    const items = document.createElement('ul');
+    heading.textContent = key;
+    popup.append(heading, items);
+    const marker = L.circleMarker(entry.area.point, {
+      radius: 10, weight: 3, color: '#fffefa',
+      fillColor: { received: '#cc791b', reviewing: '#247d59', resolved: '#254b89' }[tone], fillOpacity: .95,
+    }).bindPopup(popup).addTo(publicMarkers);
+    area = { items, marker };
+    mapAreas.set(key, area);
+  }
+  const summaryRow = document.createElement('li');
+  summaryRow.textContent = entry.title + ' · ' + entry.status;
+  area.items.append(summaryRow);
+  const focus = document.createElement('button');
+  focus.type = 'button';
+  focus.className = 'locate-public';
+  focus.textContent = 'Ver zona en el mapa';
+  focus.addEventListener('click', () => {
+    publicMap.panTo(area.marker.getLatLng());
+    area.marker.openPopup();
+    byId('public-map').scrollIntoView({ block: 'nearest' });
+    byId('public-map').focus();
+  });
+  item.append(focus);
+}
+
+async function loadPublished() {
+  if (loadingPublic) return;
+  const revision = publicRevision;
+  const state = byId('map-status');
+  const more = byId('more-public');
+  loadingPublic = true;
+  more.disabled = true;
+  state.textContent = 'Cargando reclamos…';
+  try {
+    const filters = new URLSearchParams({ page: pageNumber + 1 });
+    if (publicFilter) filters.set('status', publicFilter);
+    const payload = await request('/published?' + filters);
+    if (revision !== publicRevision) return;
+    pageNumber++;
+    payload.entries.forEach(addPublishedEntry);
+    more.textContent = 'Ver más reclamos';
+    more.hidden = !payload.has_more;
+    state.textContent = byId('public-list').children.length ? ''
+      : publicFilter ? 'No hay reclamos publicados con ese estado.' : 'Todavía no hay reclamos publicados.';
+    if (publicMap && mapAreas.size) requestAnimationFrame(() => publicMap.invalidateSize());
+  } catch (failure) {
+    if (revision !== publicRevision) return;
+    state.textContent = failure.message;
+    more.textContent = 'Volver a intentar';
+    more.hidden = false;
+  } finally {
+    if (revision === publicRevision) {
+      loadingPublic = false;
+      more.disabled = false;
+    }
+  }
+}
+
+function reloadPublished(status) {
+  publicRevision++;
+  loadingPublic = false;
+  publicFilter = status;
+  pageNumber = 0;
+  byId('public-list').replaceChildren();
+  byId('public-map').hidden = true;
+  byId('map-legend').hidden = true;
+  byId('more-public').hidden = true;
+  publicMarkers?.clearLayers();
+  mapAreas.clear();
+  mapFilters.forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.mapStatus === status)));
+  loadPublished();
+}
+
+for (const filter of mapFilters) {
+  filter.addEventListener('click', () => reloadPublished(filter.dataset.mapStatus));
+}
+
+byId('more-public').addEventListener('click', loadPublished);
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted && privateToken) localLogout();
+});
 byId('reception').hidden = false;
+chooseMode('problem');
