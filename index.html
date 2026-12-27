@@ -744,6 +744,101 @@
   </div>
 </nav>
 
+<style>
+.duty{background:#eefaf5;color:#103d37;border-bottom:1px solid #bde5d6;padding:18px 0}
+.duty [hidden]{display:none!important}
+.duty .container,.duty-actions,.duty-info,.duty-label{display:flex;align-items:center;gap:14px}
+.duty .container{justify-content:space-between;flex-wrap:wrap}
+.duty-info{flex-wrap:wrap;gap:8px 26px}
+.duty-label{gap:9px;font-weight:750;color:#09614d;font-size:.94rem}
+.duty-label svg{width:33px;height:33px}
+.duty h2{font-size:1.2rem;line-height:1.3;letter-spacing:-.025em;margin:0}
+.duty p,.duty small{font-size:.86rem;line-height:1.5;margin:2px 0;color:#325e55}
+.duty small{display:block;font-size:.8rem}
+.duty a{color:#075c48;text-decoration:underline;text-underline-offset:3px}
+.duty-actions{flex-wrap:wrap;gap:8px}
+.duty-actions a{display:inline-flex;align-items:center;justify-content:center;border:1px solid #91c8b5;background:#fff;color:#075844;border-radius:10px;min-height:44px;padding:8px 14px;font-size:.87rem;font-weight:700;text-decoration:none}
+.duty-actions a:first-child{background:#09614d;color:#fff;border-color:#09614d}
+.duty-actions a:hover{box-shadow:0 2px 8px #0e54452b;transform:translateY(-1px)}
+@media(max-width:710px){.duty{padding:14px 0}.duty-info{display:grid;gap:6px}.duty-label svg{width:24px;height:24px}.duty-actions{width:100%;gap:6px}.duty-actions a{flex:auto;padding:8px;font-size:.81rem}.duty .container{gap:9px}}
+</style>
+<section class="duty" aria-labelledby="duty-label">
+  <div class="container">
+    <div class="duty-info">
+      <div class="duty-label" id="duty-label">
+        <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#09614d"/><path d="M13 6h6v7h7v6h-7v7h-6v-7H6v-6h7z" fill="white"/></svg>
+        Farmacia de turno
+      </div>
+      <div aria-live="polite">
+        <h2 id="duty-name" hidden></h2>
+        <p id="duty-address" hidden></p>
+        <small><span id="duty-date"></span><a href="https://apostoles.gob.ar/#farmaciadeturno" target="_blank" rel="noopener">Calendario municipal</a></small>
+      </div>
+    </div>
+    <div class="duty-actions" hidden>
+      <a id="duty-call"></a>
+      <a id="duty-whatsapp" target="_blank" rel="noopener">WhatsApp</a>
+      <a id="duty-map" target="_blank" rel="noopener">Ver mapa</a>
+    </div>
+  </div>
+</section>
+<script>
+(() => {
+  const el = id => document.getElementById('duty-' + id);
+  const actions = document.querySelector('.duty-actions');
+  const date = new Intl.DateTimeFormat('es-AR', {timeZone:'America/Argentina/Cordoba',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+  let timer, pending = false, until = 0;
+  function clearDuty() {
+    el('name').hidden = el('address').hidden = actions.hidden = true;
+    actions.querySelectorAll('a').forEach(a => a.removeAttribute('href'));
+    el('date').textContent = '';
+  }
+  async function refresh() {
+    if (pending) return;
+    pending = true;
+    clearTimeout(timer);
+    if (Date.now() >= until) clearDuty();
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 8000);
+    let next = 60000;
+    try {
+      const response = await fetch('https://gestion.apostoles.ar/api/public/pharmacy-duty', {
+        credentials:'omit', cache:'no-store', signal:controller.signal
+      });
+      if (!response.ok) throw Error();
+      const {available, pharmacy:p, valid_from, valid_until} = await response.json();
+      const end = Date.parse(valid_until);
+      if (!available || !(Date.parse(valid_from) <= Date.now() && Date.now() < end)
+        || !p?.name || !p.address || !/^https:\/\/wa\.me\/549\d{10}$/.test(p.whatsapp_url)
+        || !p.map_url.startsWith('https://www.google.com/maps/search/?')) throw Error();
+      const phone = p.phone.replace(/\D/g,'');
+      if (!/^0?\d{10}$/.test(phone)) throw Error();
+      el('name').textContent = p.name;
+      el('address').textContent = p.address;
+      el('date').textContent = 'Hasta el ' + date.format(end).replace(', ', ' a las ') + ' h · ';
+      el('call').textContent = 'Llamar ' + p.phone;
+      el('call').href = 'tel:+54' + phone.replace(/^0/,'');
+      el('whatsapp').href = p.whatsapp_url;
+      el('map').href = p.map_url;
+      el('name').hidden = el('address').hidden = actions.hidden = false;
+      until = end;
+      next = Math.min(900000, end-Date.now()+50);
+    } catch {
+      clearDuty();
+      el('date').textContent = 'No pudimos confirmar el turno. Consultá el ';
+    } finally {
+      pending = false;
+      clearTimeout(timeout);
+      timer = setTimeout(refresh, next);
+    }
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+  window.addEventListener('pageshow', event => { if (event.persisted) refresh(); });
+  refresh();
+})();
+</script>
+
+
 <!-- ── Hero ─────────────────────────────────────────────────── -->
 <section class="hero">
   <div class="container hero-layout">
@@ -763,6 +858,7 @@
         <a class="btn-primary" href="https://wa.me/5493758458565?text=Hola! Quiero publicar mi tarjeta de Apóstoles" onclick="irAlAdmin('Hola! Quiero publicar mi tarjeta de Apóstoles'); return false;" style="background: var(--green-wa); box-shadow: 0 4px 15px rgba(22, 152, 83, 0.35);">
           📲 Sumar mi Tarjeta Gratis
         </a>
+        <a class="btn-primary" href="/participa/">Participá en Apóstoles</a>
       </div>
       <p class="hero-note">
         <span>✔ 100% Gratuito para vecinos y comercios</span>
