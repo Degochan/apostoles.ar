@@ -755,7 +755,6 @@
 .duty h2{font-size:1.2rem;line-height:1.3;letter-spacing:-.025em;margin:0}
 .duty p,.duty small{font-size:.86rem;line-height:1.5;margin:2px 0;color:#325e55}
 .duty small{display:block;font-size:.8rem}
-.duty a{color:#075c48;text-decoration:underline;text-underline-offset:3px}
 .duty-actions{flex-wrap:wrap;gap:8px}
 .duty-actions a{display:inline-flex;align-items:center;justify-content:center;border:1px solid #91c8b5;background:#fff;color:#075844;border-radius:10px;min-height:44px;padding:8px 14px;font-size:.87rem;font-weight:700;text-decoration:none}
 .duty-actions a:first-child{background:#09614d;color:#fff;border-color:#09614d}
@@ -772,7 +771,7 @@
       <div aria-live="polite">
         <h2 id="duty-name" hidden></h2>
         <p id="duty-address" hidden></p>
-        <small><span id="duty-date"></span><a href="https://apostoles.gob.ar/#farmaciadeturno" target="_blank" rel="noopener">Calendario municipal</a></small>
+        <small id="duty-date">Consultando el turno…</small>
       </div>
     </div>
     <div class="duty-actions" hidden>
@@ -815,7 +814,7 @@
       if (!/^0?\d{10}$/.test(phone)) throw Error();
       el('name').textContent = p.name;
       el('address').textContent = p.address;
-      el('date').textContent = 'Hasta el ' + date.format(end).replace(', ', ' a las ') + ' h · ';
+      el('date').textContent = 'Hasta el ' + date.format(end).replace(', ', ' a las ') + ' h';
       el('call').textContent = 'Llamar ' + p.phone;
       el('call').href = 'tel:+54' + phone.replace(/^0/,'');
       el('whatsapp').href = p.whatsapp_url;
@@ -825,7 +824,7 @@
       next = Math.min(900000, end-Date.now()+50);
     } catch {
       clearDuty();
-      el('date').textContent = 'No pudimos confirmar el turno. Consultá el ';
+      el('date').textContent = 'No pudimos confirmar el turno. Volvé a intentar en unos minutos.';
     } finally {
       pending = false;
       clearTimeout(timeout);
