@@ -2,7 +2,7 @@
 
 const api = ['localhost', '127.0.0.1'].includes(location.hostname)
   ? 'http://127.0.0.1:8187/api/citizen-intake'
-  : (location.hostname === 'apostoles.ar' ? 'https://gestion.lafragata.net/api/citizen-intake' : '/api/citizen-intake');
+  : (location.hostname === 'apostoles.ar' ? 'https://gestion.apostoles.ar/api/citizen-intake' : '/api/citizen-intake');
 const byId = (id) => document.getElementById(id);
 const modes = { problem: 'send', published: 'published', lookup: 'lookup', idea: 'idea-send', private: 'private' };
 const hashes = { problem: '#reclamo', idea: '#idea', published: '#mapa', lookup: '#consulta', private: '#mis-pedidos' };
