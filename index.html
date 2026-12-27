@@ -824,7 +824,7 @@
       next = Math.min(900000, end-Date.now()+50);
     } catch {
       clearDuty();
-      el('date').textContent = 'No pudimos confirmar el turno. Volvé a intentar en unos minutos.';
+      el('date').textContent = 'Aún no tenemos los datos para hoy.';
     } finally {
       pending = false;
       clearTimeout(timeout);
